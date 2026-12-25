@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "plots": [
+    {
+      "id": "plot_forge",
+      "name": "Artisan Forge & Curio Shop",
+      "description": "Crafts frontier weapons and unlocks Tier-2 tactical accessories built for Combo, Strain, and Weight tuning.",
+      "starting_tier": 1,
+      "max_tier": 2,
+      "base_upgrade_ticks": 3,
+      "upgrade_gold_cost": 150,
+      "specialty_resident_id": "resident_bram",
+      "tier1_stock_ids": [
+        "wpn_iron_saber",
+        "arm_frontier_brigandine",
+        "consumable_herb_salve",
+        "consumable_ether_tonic"
+      ],
+      "tier2_stock_ids": [
+        "acc_combo_band",
+        "acc_strain_stabilizer",
+        "acc_featherweight_harness"
+      ]
+    },
+    {
+      "id": "plot_fieldcraft",
+      "name": "Fieldcraft & Fishing Supplier",
+      "description": "Supplies rhythm fishing lures, carbon rods, camp provisions, and decodes the Aspect Lore Tablet pointing to the Hidden Stone Shrine.",
+      "starting_tier": 1,
+      "max_tier": 2,
+      "base_upgrade_ticks": 3,
+      "upgrade_gold_cost": 120,
+      "specialty_resident_id": "resident_tilli",
+      "tier1_stock_ids": [
+        "lure_topwater_popper",
+        "lure_minnow_spinner",
+        "lure_iron_jig",
+        "consumable_herb_salve",
+        "consumable_ether_tonic"
+      ],
+      "tier2_stock_ids": [
+        "rod_river_carbon",
+        "lure_brass_coin",
+        "reagent_venison_cut",
+        "reagent_ember_pepper",
+        "reagent_sunleaf_herb",
+        "reagent_orchard_berry"
+      ]
+    },
+    {
+      "id": "plot_arena",
+      "name": "Combat Arena & Tactics Golem",
+      "description": "Tier 1 houses the live regenerating Tactics Practice Golem; Tier 2 unlocks the Sunspire 3-Boss Rush gauntlet.",
+      "starting_tier": 1,
+      "max_tier": 2,
+      "base_upgrade_ticks": 4,
+      "upgrade_gold_cost": 180,
+      "specialty_resident_id": "resident_corvo",
+      "tier1_stock_ids": [],
+      "tier2_stock_ids": []
+    },
+    {
+      "id": "plot_respec_shrine",
+      "name": "Mentor Growth Respec Shrine & Archive",
+      "description": "Tier 1 offers Sanctuary Rest curing KO Exhaustion and Codex viewing; Tier 2 activates affordable Mentor Growth Recalibration (Respec).",
+      "starting_tier": 1,
+      "max_tier": 2,
+      "base_upgrade_ticks": 3,
+      "upgrade_gold_cost": 150,
+      "specialty_resident_id": "resident_sable",
+      "tier1_stock_ids": [],
+      "tier2_stock_ids": []
+    }
+  ],
+  "residents": [
+    {
+      "id": "resident_bram",
+      "name": "Bram the Ember-Smith",
+      "clan": "ironhorn_clan",
+      "specialty_plot_id": "plot_forge",
+      "default_plot_id": "plot_forge",
+      "perk_description": "-1 Forge build tick; 15% discount on Forge equipment and accessories.",
+      "discount_pct": 0.15
+    },
+    {
+      "id": "resident_tilli",
+      "name": "Tilli Reed-Weaver",
+      "clan": "river_kin",
+      "specialty_plot_id": "plot_fieldcraft",
+      "default_plot_id": "plot_fieldcraft",
+      "perk_description": "-1 Fieldcraft build tick; 10% supplier discount and decodes Aspect Lore Tablet for shrine_stone_bastion.",
+      "discount_pct": 0.10
+    },
+    {
+      "id": "resident_corvo",
+      "name": "Corvo Talon-Guard",
+      "clan": "skykin",
+      "specialty_plot_id": "plot_arena",
+      "default_plot_id": "plot_arena",
+      "perk_description": "-1 Arena build tick; +15% Arena Gold and Party XP Bank payouts.",
+      "discount_pct": 0.0
+    },
+    {
+      "id": "resident_sable",
+      "name": "Sable Ink-Binder",
+      "clan": "felkin",
+      "specialty_plot_id": "plot_respec_shrine",
+      "default_plot_id": "plot_respec_shrine",
+      "perk_description": "-1 Respec Shrine build tick; 25% discount on Mentor Growth Recalibration.",
+      "discount_pct": 0.25
+    }
+  ],
+  "arena_challenges": [
+    {
+      "id": "arena_boss_rush",
+      "name": "Sunspire 3-Boss Rush",
+      "description": "Sequential gauntlet pitting the party against Blight-Husk Swarmqueen, Reliquary Aegis-Warden, and Thalor, Hollow Arbiter.",
+      "requires_plot_tier": 2,
+      "encounter_pack_ids": [
+        "pack_boss_swarm",
+        "pack_boss_warden",
+        "pack_boss_duelist"
+      ],
+      "reward_item_ids": ["acc_arena_crest"]
+    }
+  ],
+  "forge_recipes": [
+    {
+      "id": "recipe_iron_saber",
+      "output_item_id": "wpn_iron_saber",
+      "requires_plot_tier": 1,
+      "gold_cost": 90,
+      "ingredient_ids": ["reagent_ember_pepper"]
+    },
+    {
+      "id": "recipe_combo_band",
+      "output_item_id": "acc_combo_band",
+      "requires_plot_tier": 2,
+      "gold_cost": 110,
+      "ingredient_ids": ["reagent_ember_pepper", "reagent_sunleaf_herb"]
+    },
+    {
+      "id": "recipe_strain_stabilizer",
+      "output_item_id": "acc_strain_stabilizer",
+      "requires_plot_tier": 2,
+      "gold_cost": 120,
+      "ingredient_ids": ["fish_crag_catfish", "reagent_sunleaf_herb"]
+    },
+    {
+      "id": "recipe_featherweight_harness",
+      "output_item_id": "acc_featherweight_harness",
+      "requires_plot_tier": 2,
+      "gold_cost": 110,
+      "ingredient_ids": ["reagent_venison_cut", "reagent_orchard_berry"]
+    }
+  ],
+  "practice_golem_config": {
+    "enemy_id": "enemy_practice_golem",
+    "encounter_pack_id": "pack_haven_golem",
+    "modes": ["neutral", "flat_barrier_100", "disrupt_test"]
+  }
+}

@@ -1,0 +1,706 @@
+{
+  "schema_version": 1,
+  "equipment": [
+    {
+      "id": "wpn_kael_saber",
+      "name": "Dracokith Saber",
+      "description": "Curved frontier saber etched with Kael's resonance grooves.",
+      "slot": "weapon",
+      "weight": 4,
+      "stat_bonuses": { "pwr": 8, "int": 4 },
+      "price_gold": 100,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_kael"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "wpn_lyra_sunrod",
+      "name": "Sun-Crest Rod",
+      "description": "Feather-light Sky-Aerie channeling rod tuned for radiant drafts.",
+      "slot": "weapon",
+      "weight": 2,
+      "stat_bonuses": { "int": 10, "mdef": 3 },
+      "price_gold": 100,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_lyra"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "wpn_torin_daggers",
+      "name": "Twin Amber Daggers",
+      "description": "Balanced curved Felkin knives built for swift gale-stepping strikes.",
+      "slot": "weapon",
+      "weight": 2,
+      "stat_bonuses": { "pwr": 8, "lck": 4 },
+      "price_gold": 100,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_torin"],
+      "bonus_crit": 0.05,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "wpn_brenna_maul",
+      "name": "Ironhorn Tower-Maul",
+      "description": "Heavy bronze-bound warhammer forged in Ironhorn clan kilns.",
+      "slot": "weapon",
+      "weight": 6,
+      "stat_bonuses": { "pwr": 12, "def": 4 },
+      "price_gold": 110,
+      "special_tag": "heavy_weapon",
+      "equip_by_hero_ids": ["hero_brenna"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "wpn_juno_carbine",
+      "name": "Copper-Coil Carbine",
+      "description": "Rotary Gearwright carbine wrapped in brass thermal heat-sinks.",
+      "slot": "weapon",
+      "weight": 4,
+      "stat_bonuses": { "pwr": 9, "int": 5 },
+      "price_gold": 110,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_juno"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "wpn_nyssa_lantern",
+      "name": "Porcelain Briar Lantern",
+      "description": "Ancient conservatory staff housing living spores and luminescent dew.",
+      "slot": "weapon",
+      "weight": 3,
+      "stat_bonuses": { "int": 11, "mdef": 4 },
+      "price_gold": 105,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_nyssa"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "wpn_iron_saber",
+      "name": "Tempered Frontier Saber",
+      "description": "Bram's folded-steel upgrade saber forged at Hearthward Haven.",
+      "slot": "weapon",
+      "weight": 4,
+      "stat_bonuses": { "pwr": 14, "int": 6, "lck": 2 },
+      "price_gold": 160,
+      "special_tag": "forge_upgrade",
+      "equip_by_hero_ids": ["hero_kael"],
+      "bonus_crit": 0.05,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "arm_traveler_cloak",
+      "name": "Indigo Traveler Cloak",
+      "description": "Layered ochre-and-indigo leather travel coat reinforced at the shoulders.",
+      "slot": "armor",
+      "weight": 4,
+      "stat_bonuses": { "def": 6, "mdef": 5 },
+      "price_gold": 90,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_kael"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "arm_skykin_vestment",
+      "name": "Skykin Plume Vestment",
+      "description": "Cerulean-sashed aerial silk tailored around articulated wing joints.",
+      "slot": "armor",
+      "weight": 2,
+      "stat_bonuses": { "def": 4, "mdef": 8 },
+      "price_gold": 90,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_lyra"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "arm_felkin_jerkin",
+      "name": "Felkin Scout Jerkin",
+      "description": "Supple forest-dyed leather jerkin built for silent mountain trails.",
+      "slot": "armor",
+      "weight": 2,
+      "stat_bonuses": { "def": 5, "mdef": 5, "lck": 2 },
+      "price_gold": 90,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_torin"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "arm_ironhorn_plate",
+      "name": "Terracotta Ironhorn Plate",
+      "description": "Heavy sculpted clan plate offering formidable physical protection.",
+      "slot": "armor",
+      "weight": 8,
+      "stat_bonuses": { "hp": 25, "def": 12, "mdef": 6 },
+      "price_gold": 120,
+      "special_tag": "heavy_armor",
+      "equip_by_hero_ids": ["hero_brenna"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "arm_gearwright_coat",
+      "name": "Gearwright Brass Coat",
+      "description": "Heat-lined crimson workshop duster studded with insulated copper plates.",
+      "slot": "armor",
+      "weight": 4,
+      "stat_bonuses": { "def": 7, "mdef": 6 },
+      "price_gold": 95,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_juno"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "arm_porcelain_mantle",
+      "name": "Porcelain Filigree Mantle",
+      "description": "Jade-woven mantle lined with shock-absorbing Precursor ceramic plates.",
+      "slot": "armor",
+      "weight": 3,
+      "stat_bonuses": { "def": 5, "mdef": 9 },
+      "price_gold": 95,
+      "special_tag": null,
+      "equip_by_hero_ids": ["hero_nyssa"],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "arm_frontier_brigandine",
+      "name": "Hearthward Brigandine",
+      "description": "Versatile riveted frontier brigandine wearable by any companion.",
+      "slot": "armor",
+      "weight": 5,
+      "stat_bonuses": { "hp": 20, "def": 11, "mdef": 9 },
+      "price_gold": 150,
+      "special_tag": "forge_upgrade",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_gale_feather",
+      "name": "Gale-Crest Feather",
+      "description": "Weightless Skykin pinion found beyond the Alderbrook cliff chasm (+6 AGL, Weight 0).",
+      "slot": "accessory",
+      "weight": 0,
+      "stat_bonuses": { "agl": 6 },
+      "price_gold": 140,
+      "special_tag": "speed_boost",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_combo_band",
+      "name": "Resonance Combo Band",
+      "description": "Tuning-fork wrist cuff that amplifies chained combo damage by +10%.",
+      "slot": "accessory",
+      "weight": 1,
+      "stat_bonuses": { "pwr": 3, "int": 3 },
+      "price_gold": 180,
+      "special_tag": "combo_dmg_bonus",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.10,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_strain_stabilizer",
+      "name": "Draconic Strain Stabilizer",
+      "description": "Grounded quartz amulet that dampens Dragon Strain gain by 15%.",
+      "slot": "accessory",
+      "weight": 2,
+      "stat_bonuses": { "hp": 15, "mdef": 6 },
+      "price_gold": 190,
+      "special_tag": "strain_stabilizer",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 0.85,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_featherweight_harness",
+      "name": "Featherweight Harness",
+      "description": "Counterbalanced strap rig slashing total equipment weight by 8 and adding +4 AGL.",
+      "slot": "accessory",
+      "weight": -8,
+      "stat_bonuses": { "agl": 4 },
+      "price_gold": 180,
+      "special_tag": "weight_reduction",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_angler_cork_ring",
+      "name": "Angler's Cork Ring",
+      "description": "Kipp's 3-stamp keepsake boosting Back-Row Concentration AP regen by +10%.",
+      "slot": "accessory",
+      "weight": 0,
+      "stat_bonuses": { "lck": 4 },
+      "price_gold": 150,
+      "special_tag": "back_row_cp_bonus",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.10,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_tide_metronome",
+      "name": "Tide Metronome",
+      "description": "Master Angler's 6-stamp prize widening the 100 BPM fishing beat window to +/-0.16s and adding +10% Combo damage.",
+      "slot": "accessory",
+      "weight": 1,
+      "stat_bonuses": { "agl": 3, "lck": 5 },
+      "price_gold": 240,
+      "special_tag": "tide_metronome",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.10,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.04
+    },
+    {
+      "id": "acc_arena_crest",
+      "name": "Sunspire Arena Crest",
+      "description": "Champion sigil awarded for conquering the Sunspire 3-Boss Rush (+10% Crit, +6 PWR/INT/LCK).",
+      "slot": "accessory",
+      "weight": 1,
+      "stat_bonuses": { "pwr": 6, "int": 6, "lck": 6 },
+      "price_gold": 300,
+      "special_tag": "arena_champion",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.10,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_unbound_crest",
+      "name": "Unbound Horizon Crest",
+      "description": "Resonant shard claimed upon shattering the Stasis Cradle of Veyl in defense of mortal freedom.",
+      "slot": "accessory",
+      "weight": 0,
+      "stat_bonuses": { "pwr": 8, "agl": 5 },
+      "price_gold": 0,
+      "special_tag": "moral_defiance_crest",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.05,
+      "back_row_cp_bonus": 0.0,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_archive_lens",
+      "name": "Veyl Archive Lens",
+      "description": "Preserved optical crystal salvaged by carefully tapping the Stasis Cradle into Haven's archive.",
+      "slot": "accessory",
+      "weight": 0,
+      "stat_bonuses": { "int": 8, "mdef": 6 },
+      "price_gold": 0,
+      "special_tag": "moral_stewardship_lens",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.0,
+      "back_row_cp_bonus": 0.05,
+      "combo_dmg_bonus": 0.0,
+      "strain_gain_mult": 1.0,
+      "fishing_window_bonus": 0.0
+    },
+    {
+      "id": "acc_solvayne_prism",
+      "name": "Solvayne's Glass Prism",
+      "description": "Refractive relic recovered from Archon Solvayne's New Game+ Perspective Vault.",
+      "slot": "accessory",
+      "weight": 0,
+      "stat_bonuses": {
+        "hp": 25,
+        "pwr": 5,
+        "def": 5,
+        "int": 5,
+        "mdef": 5,
+        "agl": 5,
+        "lck": 5
+      },
+      "price_gold": 0,
+      "special_tag": "ng_plus_prism",
+      "equip_by_hero_ids": [],
+      "bonus_crit": 0.05,
+      "back_row_cp_bonus": 0.05,
+      "combo_dmg_bonus": 0.05,
+      "strain_gain_mult": 0.90,
+      "fishing_window_bonus": 0.0
+    }
+  ],
+  "consumables": [
+    {
+      "id": "consumable_herb_salve",
+      "name": "Sunleaf Herb Salve",
+      "description": "Soothing valley poultice restoring 140 HP to one ally.",
+      "effect": "heal_hp",
+      "amount": 140,
+      "price_gold": 30
+    },
+    {
+      "id": "consumable_ether_tonic",
+      "name": "Ether Tonic",
+      "description": "Distilled mineral draught restoring 35 AP to one ally.",
+      "effect": "restore_ap",
+      "amount": 35,
+      "price_gold": 45
+    }
+  ],
+  "reagents": [
+    {
+      "id": "reagent_venison_cut",
+      "name": "Sun-Hare Venison",
+      "description": "Lean game cut hunted in Sunleaf Glade with Juno's Trick Shot.",
+      "source": "grove_alder_glade",
+      "price_gold": 35
+    },
+    {
+      "id": "reagent_sunleaf_herb",
+      "name": "Dew-Spring Sunleaf Herb",
+      "description": "Fragrant riverside herb gathered from Dew-Moss Springs.",
+      "source": "grove_alder_glade",
+      "price_gold": 25
+    },
+    {
+      "id": "reagent_ember_pepper",
+      "name": "Ember-Root Pepper",
+      "description": "Warming subterranean spice tracked by Torin's keen scent.",
+      "source": "grove_alder_glade",
+      "price_gold": 30
+    },
+    {
+      "id": "reagent_orchard_berry",
+      "name": "Alder Orchard Berry",
+      "description": "Sun-sweetened orchard fruit shaken loose by Brenna's Heavy Push.",
+      "source": "grove_alder_glade",
+      "price_gold": 25
+    }
+  ],
+  "meals": [
+    {
+      "id": "meal_river_charred_bass",
+      "name": "River-Charred Bass",
+      "description": "Crispy Alder River Bass glazed with sunleaf herbs. Grants +10% Back-Row CP Regen and Water Resist.",
+      "ingredient_ids": ["fish_river_bass", "reagent_sunleaf_herb"],
+      "buffs": {
+        "all_stats_mult": 1.0,
+        "back_row_cp_bonus": 0.10,
+        "resist_element": "water",
+        "guard_insight_bonus": 0,
+        "combo_dmg_bonus": 0.0,
+        "strain_gain_mult": 1.0,
+        "max_hp_mult": 1.0
+      },
+      "favorite_hero_ids": ["hero_torin", "hero_nyssa"]
+    },
+    {
+      "id": "meal_spiced_steppe_stew",
+      "name": "Spiced Steppe Stew",
+      "description": "Hearty venison slow-simmered with ember-root peppers. Grants -25% Strain Gain and +15% MaxHP.",
+      "ingredient_ids": ["reagent_venison_cut", "reagent_ember_pepper"],
+      "buffs": {
+        "all_stats_mult": 1.0,
+        "back_row_cp_bonus": 0.0,
+        "resist_element": null,
+        "guard_insight_bonus": 0,
+        "combo_dmg_bonus": 0.0,
+        "strain_gain_mult": 0.75,
+        "max_hp_mult": 1.15
+      },
+      "favorite_hero_ids": ["hero_juno", "hero_brenna"]
+    },
+    {
+      "id": "meal_sweet_orchard_tart",
+      "name": "Sweet Orchard Tart",
+      "description": "Warm flaky berry tart scented with sunleaf. Grants +1 Guard-Observe Insight Pip and +10% Combo Damage.",
+      "ingredient_ids": ["reagent_orchard_berry", "reagent_sunleaf_herb"],
+      "buffs": {
+        "all_stats_mult": 1.0,
+        "back_row_cp_bonus": 0.0,
+        "resist_element": null,
+        "guard_insight_bonus": 1,
+        "combo_dmg_bonus": 0.10,
+        "strain_gain_mult": 1.0,
+        "max_hp_mult": 1.0
+      },
+      "favorite_hero_ids": ["hero_brenna", "hero_lyra"]
+    },
+    {
+      "id": "meal_gilded_broth",
+      "name": "Sunspire Gilded Broth",
+      "description": "Golden trophy koi broth seasoned for the whole found family. Grants +10% All Stats and -15% Strain Gain.",
+      "ingredient_ids": ["fish_gilded_koi", "reagent_sunleaf_herb", "reagent_ember_pepper"],
+      "buffs": {
+        "all_stats_mult": 1.10,
+        "back_row_cp_bonus": 0.0,
+        "resist_element": null,
+        "guard_insight_bonus": 0,
+        "combo_dmg_bonus": 0.0,
+        "strain_gain_mult": 0.85,
+        "max_hp_mult": 1.0
+      },
+      "favorite_hero_ids": [
+        "hero_kael",
+        "hero_lyra",
+        "hero_torin",
+        "hero_brenna",
+        "hero_juno",
+        "hero_nyssa"
+      ]
+    }
+  ],
+  "fishing_rods": [
+    {
+      "id": "rod_willow_caster",
+      "name": "Willow Caster",
+      "description": "Supple riverside rod suited for shallow and mid-stratum catches.",
+      "max_tension": 100.0,
+      "reel_power": 1.00,
+      "unlocked_by_default": true,
+      "price_gold": 0
+    },
+    {
+      "id": "rod_river_carbon",
+      "name": "River Carbon Rod",
+      "description": "Reinforced deep-current rod built to land Crag Catfish and Sunspire Gilded Koi.",
+      "max_tension": 135.0,
+      "reel_power": 1.25,
+      "unlocked_by_default": false,
+      "price_gold": 260
+    }
+  ],
+  "fishing_lures": [
+    {
+      "id": "lure_topwater_popper",
+      "name": "Topwater Popper",
+      "description": "Buoyant painted cork lure that skims the shallow 0.0m-2.5m stratum.",
+      "stratum": "shallow",
+      "barter_summon": false,
+      "unlocked_by_default": true,
+      "price_gold": 25,
+      "bonus_target_species_id": null,
+      "bonus_weight_mult": 1.0
+    },
+    {
+      "id": "lure_minnow_spinner",
+      "name": "Minnow Spinner",
+      "description": "Flashing silver blade that cruises the mid 2.5m-6.0m river stratum.",
+      "stratum": "mid",
+      "barter_summon": false,
+      "unlocked_by_default": true,
+      "price_gold": 35,
+      "bonus_target_species_id": null,
+      "bonus_weight_mult": 1.0
+    },
+    {
+      "id": "lure_iron_jig",
+      "name": "Iron Depth Jig",
+      "description": "Weighted river jig reaching the deep 6.0m-10.0m rocky channel.",
+      "stratum": "deep",
+      "barter_summon": false,
+      "unlocked_by_default": false,
+      "price_gold": 55,
+      "bonus_target_species_id": null,
+      "bonus_weight_mult": 1.0
+    },
+    {
+      "id": "lure_brass_coin",
+      "name": "Gilded Brass Coin",
+      "description": "Gleaming amphibious trade token that doubles Gilded Koi attraction and unlocks Kipp's secret stock.",
+      "stratum": "deep",
+      "barter_summon": true,
+      "unlocked_by_default": false,
+      "price_gold": 95,
+      "bonus_target_species_id": "fish_gilded_koi",
+      "bonus_weight_mult": 2.0
+    }
+  ],
+  "fish_species": [
+    {
+      "id": "fish_sun_dace",
+      "name": "Sun Dace",
+      "description": "Quick golden minnow darting in sunlit shallows. Restores 60 HP in combat.",
+      "stratum": "shallow",
+      "is_rare_in_stratum": false,
+      "pull_strength": 14.0,
+      "escape_speed": 0.6,
+      "barter_points": 20,
+      "combat_effect": { "type": "heal_hp", "amount": 60 }
+    },
+    {
+      "id": "fish_brook_trout",
+      "name": "Alder Brook Trout",
+      "description": "Speckled shallow-water delicacy prized by Alderbrook anglers. Restores 100 HP in combat.",
+      "stratum": "shallow",
+      "is_rare_in_stratum": true,
+      "pull_strength": 20.0,
+      "escape_speed": 0.8,
+      "barter_points": 35,
+      "combat_effect": { "type": "heal_hp", "amount": 100 }
+    },
+    {
+      "id": "fish_amber_perch",
+      "name": "Amber Perch",
+      "description": "Translucent mid-depth fish shimmering with mineral mana. Restores 25 AP in combat.",
+      "stratum": "mid",
+      "is_rare_in_stratum": false,
+      "pull_strength": 26.0,
+      "escape_speed": 1.0,
+      "barter_points": 55,
+      "combat_effect": { "type": "restore_ap", "amount": 25 }
+    },
+    {
+      "id": "fish_river_bass",
+      "name": "Alder River Bass",
+      "description": "Muscular mid-stratum fighter and centerpiece of River-Charred Bass. Restores 160 HP in combat.",
+      "stratum": "mid",
+      "is_rare_in_stratum": true,
+      "pull_strength": 32.0,
+      "escape_speed": 1.1,
+      "barter_points": 80,
+      "combat_effect": { "type": "heal_hp", "amount": 160 }
+    },
+    {
+      "id": "fish_crag_catfish",
+      "name": "Crag Catfish",
+      "description": "Deep-bottom whiskerfish whose cool oils act as a -25 Dragon Strain tonic in battle.",
+      "stratum": "deep",
+      "is_rare_in_stratum": false,
+      "pull_strength": 42.0,
+      "escape_speed": 1.3,
+      "barter_points": 120,
+      "combat_effect": { "type": "reduce_strain", "amount": 25 }
+    },
+    {
+      "id": "fish_gilded_koi",
+      "name": "Sunspire Gilded Koi",
+      "description": "Legendary deep-pool trophy fish coveted by Kipp and prized for Sunspire Gilded Broth.",
+      "stratum": "deep",
+      "is_rare_in_stratum": true,
+      "pull_strength": 50.0,
+      "escape_speed": 1.5,
+      "barter_points": 220,
+      "combat_effect": { "type": "heal_hp_and_ap", "amount": 200 }
+    }
+  ],
+  "barter_offers": [
+    {
+      "id": "barter_herb_salve",
+      "item_id": "consumable_herb_salve",
+      "barter_points_cost": 25,
+      "requires_secret_stock": false
+    },
+    {
+      "id": "barter_ether_tonic",
+      "item_id": "consumable_ether_tonic",
+      "barter_points_cost": 40,
+      "requires_secret_stock": false
+    },
+    {
+      "id": "barter_lure_jig",
+      "item_id": "lure_iron_jig",
+      "barter_points_cost": 60,
+      "requires_secret_stock": false
+    },
+    {
+      "id": "barter_lure_coin",
+      "item_id": "lure_brass_coin",
+      "barter_points_cost": 90,
+      "requires_secret_stock": false
+    },
+    {
+      "id": "barter_rod_carbon",
+      "item_id": "rod_river_carbon",
+      "barter_points_cost": 200,
+      "requires_secret_stock": false
+    },
+    {
+      "id": "barter_combo_band",
+      "item_id": "acc_combo_band",
+      "barter_points_cost": 160,
+      "requires_secret_stock": true
+    },
+    {
+      "id": "barter_strain_stabilizer",
+      "item_id": "acc_strain_stabilizer",
+      "barter_points_cost": 180,
+      "requires_secret_stock": true
+    }
+  ],
+  "stamp_card_rewards": [
+    {
+      "stamps_required": 3,
+      "reward_item_ids": ["acc_angler_cork_ring"]
+    },
+    {
+      "stamps_required": 6,
+      "reward_item_ids": ["rod_river_carbon", "acc_tide_metronome"]
+    }
+  ]
+}

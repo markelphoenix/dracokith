@@ -1,0 +1,564 @@
+{
+  "schema_version": 1,
+  "enemies": [
+    {
+      "id": "enemy_meadow_slime",
+      "name": "Dewdrop Hopper",
+      "description": "Placid Lv 2 valley jelly bouncing along Alderbrook's western footpath. Vulnerable to Instant Field-Clear by Lv 10+ parties.",
+      "level": 2,
+      "is_boss": false,
+      "boss_archetype": null,
+      "stats": {
+        "hp": 48,
+        "ap": 15,
+        "pwr": 10,
+        "def": 8,
+        "int": 8,
+        "mdef": 8,
+        "agl": 10,
+        "lck": 6
+      },
+      "phase_pips": [],
+      "flat_barrier_by_phase": [0],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "weak",
+        "wind": "neutral",
+        "water": "resist",
+        "earth": "neutral",
+        "radiant": "neutral",
+        "umbral": "neutral"
+      },
+      "skill_ids": ["skill_enemy_dew_hop"],
+      "azure_rune_skill_ids": [],
+      "exp_reward": 40,
+      "gold_reward": 20,
+      "drop_table": [
+        { "item_id": "consumable_herb_salve", "chance": 0.5, "quantity": 1 }
+      ],
+      "summon_enemy_id": null,
+      "summon_count": 0,
+      "charge_interval_turns": 0,
+      "charge_skill_id": null,
+      "auto_heal_end_of_round": false,
+      "max_damage_dealt": null,
+      "ai_pattern": {
+        "mode": "cycle",
+        "cycle_skill_ids": ["skill_enemy_dew_hop"]
+      }
+    },
+    {
+      "id": "enemy_thorn_boar",
+      "name": "Briar Tusk",
+      "description": "Territorial bramble-backed wild boar grazing Alderbrook's southern terrace. Weak to Fire and carries Azure Rune skill Gore Rush.",
+      "level": 9,
+      "is_boss": false,
+      "boss_archetype": null,
+      "stats": {
+        "hp": 310,
+        "ap": 30,
+        "pwr": 34,
+        "def": 26,
+        "int": 14,
+        "mdef": 18,
+        "agl": 20,
+        "lck": 12
+      },
+      "phase_pips": [],
+      "flat_barrier_by_phase": [0],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "weak",
+        "wind": "neutral",
+        "water": "neutral",
+        "earth": "resist",
+        "radiant": "neutral",
+        "umbral": "neutral"
+      },
+      "skill_ids": ["skill_enemy_tusk_jab", "skill_codex_gore_rush"],
+      "azure_rune_skill_ids": ["skill_codex_gore_rush"],
+      "exp_reward": 120,
+      "gold_reward": 55,
+      "drop_table": [
+        { "item_id": "consumable_herb_salve", "chance": 0.4, "quantity": 1 },
+        { "item_id": "reagent_venison_cut", "chance": 0.35, "quantity": 1 }
+      ],
+      "summon_enemy_id": null,
+      "summon_count": 0,
+      "charge_interval_turns": 0,
+      "charge_skill_id": null,
+      "auto_heal_end_of_round": false,
+      "max_damage_dealt": null,
+      "ai_pattern": {
+        "mode": "cycle",
+        "cycle_skill_ids": ["skill_enemy_tusk_jab", "skill_codex_gore_rush"]
+      }
+    },
+    {
+      "id": "enemy_gale_harpy",
+      "name": "Windcrest Kite",
+      "description": "Agile ridge raptor circling the eastern river bridge. Weak to Earth and carries Azure Rune skill Tailwind Step.",
+      "level": 9,
+      "is_boss": false,
+      "boss_archetype": null,
+      "stats": {
+        "hp": 265,
+        "ap": 40,
+        "pwr": 28,
+        "def": 20,
+        "int": 26,
+        "mdef": 26,
+        "agl": 30,
+        "lck": 18
+      },
+      "phase_pips": [],
+      "flat_barrier_by_phase": [0],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "neutral",
+        "wind": "resist",
+        "water": "neutral",
+        "earth": "weak",
+        "radiant": "neutral",
+        "umbral": "neutral"
+      },
+      "skill_ids": ["skill_enemy_kite_dive", "skill_codex_tailwind_step"],
+      "azure_rune_skill_ids": ["skill_codex_tailwind_step"],
+      "exp_reward": 130,
+      "gold_reward": 60,
+      "drop_table": [
+        { "item_id": "consumable_ether_tonic", "chance": 0.35, "quantity": 1 }
+      ],
+      "summon_enemy_id": null,
+      "summon_count": 0,
+      "charge_interval_turns": 0,
+      "charge_skill_id": null,
+      "auto_heal_end_of_round": false,
+      "max_damage_dealt": null,
+      "ai_pattern": {
+        "mode": "cycle",
+        "cycle_skill_ids": ["skill_codex_tailwind_step", "skill_enemy_kite_dive"]
+      }
+    },
+    {
+      "id": "enemy_copper_drone",
+      "name": "Oxidized Sentinel",
+      "description": "Tarnished Precursor patrol automaton humming inside the Sunken Reliquary. Weak to Water and carries Arc Jolt.",
+      "level": 10,
+      "is_boss": false,
+      "boss_archetype": null,
+      "stats": {
+        "hp": 360,
+        "ap": 50,
+        "pwr": 32,
+        "def": 34,
+        "int": 36,
+        "mdef": 24,
+        "agl": 22,
+        "lck": 14
+      },
+      "phase_pips": [],
+      "flat_barrier_by_phase": [0],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "resist",
+        "wind": "neutral",
+        "water": "weak",
+        "earth": "neutral",
+        "radiant": "neutral",
+        "umbral": "neutral"
+      },
+      "skill_ids": ["skill_enemy_copper_beam", "skill_codex_arc_jolt"],
+      "azure_rune_skill_ids": ["skill_codex_arc_jolt"],
+      "exp_reward": 160,
+      "gold_reward": 75,
+      "drop_table": [
+        { "item_id": "consumable_ether_tonic", "chance": 0.45, "quantity": 1 }
+      ],
+      "summon_enemy_id": null,
+      "summon_count": 0,
+      "charge_interval_turns": 0,
+      "charge_skill_id": null,
+      "auto_heal_end_of_round": false,
+      "max_damage_dealt": null,
+      "ai_pattern": {
+        "mode": "cycle",
+        "cycle_skill_ids": ["skill_enemy_copper_beam", "skill_codex_arc_jolt"]
+      }
+    },
+    {
+      "id": "enemy_spore_mite",
+      "name": "Blight Mite",
+      "description": "Swarming fungal parasite thriving in damp Reliquary halls. Weak to Fire and Wind, but absorbs Water attacks.",
+      "level": 10,
+      "is_boss": false,
+      "boss_archetype": null,
+      "stats": {
+        "hp": 260,
+        "ap": 30,
+        "pwr": 24,
+        "def": 20,
+        "int": 30,
+        "mdef": 22,
+        "agl": 25,
+        "lck": 12
+      },
+      "phase_pips": [],
+      "flat_barrier_by_phase": [0],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "weak",
+        "wind": "weak",
+        "water": "absorb",
+        "earth": "neutral",
+        "radiant": "neutral",
+        "umbral": "neutral"
+      },
+      "skill_ids": ["skill_enemy_spore_nib"],
+      "azure_rune_skill_ids": [],
+      "exp_reward": 115,
+      "gold_reward": 45,
+      "drop_table": [
+        { "item_id": "reagent_sunleaf_herb", "chance": 0.4, "quantity": 1 }
+      ],
+      "summon_enemy_id": null,
+      "summon_count": 0,
+      "charge_interval_turns": 0,
+      "charge_skill_id": null,
+      "auto_heal_end_of_round": false,
+      "max_damage_dealt": null,
+      "ai_pattern": {
+        "mode": "cycle",
+        "cycle_skill_ids": ["skill_enemy_spore_nib"],
+        "water_reactive_heal": 120
+      }
+    },
+    {
+      "id": "boss_mire_broodmother",
+      "name": "Blight-Husk Swarmqueen",
+      "description": "Boss 1 (Elemental-Reactive Swarm): Spawns Blight Mite adds that heal on Water hits; Fire->Wind or Earth->Fire combos detonate her Spore Cloud for +250 AoE bonus damage.",
+      "level": 11,
+      "is_boss": true,
+      "boss_archetype": "elemental_reactive_swarm",
+      "stats": {
+        "hp": 1750,
+        "ap": 120,
+        "pwr": 36,
+        "def": 28,
+        "int": 38,
+        "mdef": 32,
+        "agl": 24,
+        "lck": 16
+      },
+      "phase_pips": [0.50],
+      "flat_barrier_by_phase": [0, 0],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "weak",
+        "wind": "weak",
+        "water": "resist",
+        "earth": "neutral",
+        "radiant": "neutral",
+        "umbral": "neutral"
+      },
+      "skill_ids": [
+        "skill_enemy_brood_lash",
+        "skill_codex_venom_mist",
+        "skill_enemy_brood_spawn"
+      ],
+      "azure_rune_skill_ids": ["skill_codex_venom_mist"],
+      "exp_reward": 520,
+      "gold_reward": 200,
+      "drop_table": [
+        { "item_id": "consumable_herb_salve", "chance": 1.0, "quantity": 2 },
+        { "item_id": "reagent_sunleaf_herb", "chance": 1.0, "quantity": 2 }
+      ],
+      "summon_enemy_id": "enemy_spore_mite",
+      "summon_count": 2,
+      "charge_interval_turns": 0,
+      "charge_skill_id": null,
+      "auto_heal_end_of_round": false,
+      "max_damage_dealt": null,
+      "ai_pattern": {
+        "mode": "swarm_reactive",
+        "cycle_skill_ids": [
+          "skill_enemy_brood_lash",
+          "skill_codex_venom_mist",
+          "skill_enemy_brood_spawn"
+        ],
+        "phase2_entry_skill_id": "skill_enemy_brood_spawn",
+        "water_heals_adds_amount": 120,
+        "detonate_combo_ids": [
+          "combo_fire_wind",
+          "combo_fire_wind_t3",
+          "combo_earth_fire",
+          "combo_earth_fire_t3"
+        ],
+        "detonate_bonus_damage": 250
+      }
+    },
+    {
+      "id": "boss_aegis_warden",
+      "name": "Reliquary Aegis-Warden",
+      "description": "Boss 2 (Flat-Barrier Guardian): Projects a 95/130 Flat Barrier nullifying light hits. Countered by Feral Brink Dragons (>=80% Strain), Brenna's Tectonic Rend, Tier-4 Catastrophes, and Earth combos.",
+      "level": 12,
+      "is_boss": true,
+      "boss_archetype": "flat_barrier_guardian",
+      "stats": {
+        "hp": 2100,
+        "ap": 140,
+        "pwr": 44,
+        "def": 46,
+        "int": 34,
+        "mdef": 40,
+        "agl": 20,
+        "lck": 18
+      },
+      "phase_pips": [0.50],
+      "flat_barrier_by_phase": [95, 130],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "resist",
+        "wind": "resist",
+        "water": "neutral",
+        "earth": "weak",
+        "radiant": "neutral",
+        "umbral": "neutral"
+      },
+      "skill_ids": [
+        "skill_enemy_warden_slam",
+        "skill_codex_aegis_pulse",
+        "skill_enemy_warden_fortify"
+      ],
+      "azure_rune_skill_ids": ["skill_codex_aegis_pulse"],
+      "exp_reward": 650,
+      "gold_reward": 240,
+      "drop_table": [
+        { "item_id": "consumable_ether_tonic", "chance": 1.0, "quantity": 2 }
+      ],
+      "summon_enemy_id": null,
+      "summon_count": 0,
+      "charge_interval_turns": 0,
+      "charge_skill_id": null,
+      "auto_heal_end_of_round": false,
+      "max_damage_dealt": null,
+      "ai_pattern": {
+        "mode": "barrier_guardian",
+        "cycle_skill_ids": [
+          "skill_enemy_warden_slam",
+          "skill_codex_aegis_pulse",
+          "skill_enemy_warden_fortify"
+        ]
+      }
+    },
+    {
+      "id": "boss_hollow_arbiter",
+      "name": "Thalor, Hollow Arbiter",
+      "description": "Boss 3 (Status-Vulnerable Multi-Phase Duelist): High-AGL 3-pip duelist contesting EX Turns and telegraphing Judgment Charge every 3rd turn. Fill his Disrupt Meter to break his charge and earn Stagger EX Turns.",
+      "level": 13,
+      "is_boss": true,
+      "boss_archetype": "status_vulnerable_duelist",
+      "stats": {
+        "hp": 2650,
+        "ap": 180,
+        "pwr": 48,
+        "def": 34,
+        "int": 44,
+        "mdef": 36,
+        "agl": 36,
+        "lck": 24
+      },
+      "phase_pips": [0.66, 0.33],
+      "flat_barrier_by_phase": [0, 0, 0],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "neutral",
+        "wind": "neutral",
+        "water": "weak",
+        "earth": "neutral",
+        "radiant": "resist",
+        "umbral": "weak"
+      },
+      "skill_ids": [
+        "skill_enemy_arbiter_slash",
+        "skill_enemy_arbiter_bind",
+        "skill_codex_severing_gale",
+        "skill_enemy_arbiter_charge",
+        "skill_enemy_arbiter_judgment"
+      ],
+      "azure_rune_skill_ids": ["skill_codex_severing_gale"],
+      "exp_reward": 850,
+      "gold_reward": 320,
+      "drop_table": [
+        { "item_id": "consumable_ether_tonic", "chance": 1.0, "quantity": 2 },
+        { "item_id": "consumable_herb_salve", "chance": 1.0, "quantity": 2 }
+      ],
+      "summon_enemy_id": null,
+      "summon_count": 0,
+      "charge_interval_turns": 3,
+      "charge_skill_id": "skill_enemy_arbiter_judgment",
+      "auto_heal_end_of_round": false,
+      "max_damage_dealt": null,
+      "ai_pattern": {
+        "mode": "duelist_charge",
+        "cycle_skill_ids": [
+          "skill_enemy_arbiter_slash",
+          "skill_codex_severing_gale",
+          "skill_enemy_arbiter_charge"
+        ],
+        "charge_telegraph_skill_id": "skill_enemy_arbiter_charge",
+        "charge_release_skill_id": "skill_enemy_arbiter_judgment",
+        "phase2_bind_skill_id": "skill_enemy_arbiter_bind"
+      }
+    },
+    {
+      "id": "enemy_practice_golem",
+      "name": "Hearthward Tactics Golem",
+      "description": "Regenerating Haven Arena practice dummy displaying live Hit Count, Combo, EX Turn, and Strain telemetry. Damage dealt is capped at 1 HP.",
+      "level": 10,
+      "is_boss": false,
+      "boss_archetype": "practice_golem",
+      "stats": {
+        "hp": 9999,
+        "ap": 999,
+        "pwr": 10,
+        "def": 28,
+        "int": 10,
+        "mdef": 28,
+        "agl": 18,
+        "lck": 5
+      },
+      "phase_pips": [],
+      "flat_barrier_by_phase": [0],
+      "disrupt_threshold": 100,
+      "element_affinities": {
+        "fire": "neutral",
+        "wind": "neutral",
+        "water": "neutral",
+        "earth": "neutral",
+        "radiant": "neutral",
+        "umbral": "neutral"
+      },
+      "skill_ids": ["skill_enemy_golem_tap"],
+      "azure_rune_skill_ids": [],
+      "exp_reward": 0,
+      "gold_reward": 0,
+      "drop_table": [],
+      "summon_enemy_id": null,
+      "summon_count": 0,
+      "charge_interval_turns": 0,
+      "charge_skill_id": null,
+      "auto_heal_end_of_round": true,
+      "max_damage_dealt": 1,
+      "ai_pattern": {
+        "mode": "practice_dummy",
+        "cycle_skill_ids": ["skill_enemy_golem_tap"]
+      }
+    }
+  ],
+  "encounter_packs": [
+    {
+      "id": "pack_valley_weak",
+      "name": "West Footpath Hoppers",
+      "zone_id": "zone_pastoral_valley",
+      "pack_level": 2,
+      "par_rounds": 2,
+      "is_boss_encounter": false,
+      "is_roaming": true,
+      "base_exp": 80,
+      "enemy_ids": ["enemy_meadow_slime", "enemy_meadow_slime"]
+    },
+    {
+      "id": "pack_valley_boars",
+      "name": "Southern Terrace Boars",
+      "zone_id": "zone_pastoral_valley",
+      "pack_level": 9,
+      "par_rounds": 2,
+      "is_boss_encounter": false,
+      "is_roaming": true,
+      "base_exp": 240,
+      "enemy_ids": ["enemy_thorn_boar", "enemy_thorn_boar"]
+    },
+    {
+      "id": "pack_valley_kites",
+      "name": "Eastern Bridge Flock",
+      "zone_id": "zone_pastoral_valley",
+      "pack_level": 9,
+      "par_rounds": 2,
+      "is_boss_encounter": false,
+      "is_roaming": true,
+      "base_exp": 380,
+      "enemy_ids": ["enemy_gale_harpy", "enemy_gale_harpy", "enemy_thorn_boar"]
+    },
+    {
+      "id": "pack_ruins_sentinels",
+      "name": "Reliquary Conduit Patrol",
+      "zone_id": "zone_ancient_ruins",
+      "pack_level": 10,
+      "par_rounds": 2,
+      "is_boss_encounter": false,
+      "is_roaming": true,
+      "base_exp": 320,
+      "enemy_ids": ["enemy_copper_drone", "enemy_copper_drone"]
+    },
+    {
+      "id": "pack_ruins_mites",
+      "name": "Spore-Choked Atrium Pack",
+      "zone_id": "zone_ancient_ruins",
+      "pack_level": 10,
+      "par_rounds": 2,
+      "is_boss_encounter": false,
+      "is_roaming": true,
+      "base_exp": 390,
+      "enemy_ids": ["enemy_spore_mite", "enemy_spore_mite", "enemy_copper_drone"]
+    },
+    {
+      "id": "pack_boss_swarm",
+      "name": "Wing A — Blight-Husk Swarmqueen",
+      "zone_id": "zone_ancient_ruins",
+      "pack_level": 11,
+      "par_rounds": 8,
+      "is_boss_encounter": true,
+      "is_roaming": false,
+      "base_exp": 750,
+      "enemy_ids": [
+        "boss_mire_broodmother",
+        "enemy_spore_mite",
+        "enemy_spore_mite"
+      ]
+    },
+    {
+      "id": "pack_boss_warden",
+      "name": "Wing B — Reliquary Aegis-Warden",
+      "zone_id": "zone_ancient_ruins",
+      "pack_level": 12,
+      "par_rounds": 8,
+      "is_boss_encounter": true,
+      "is_roaming": false,
+      "base_exp": 650,
+      "enemy_ids": ["boss_aegis_warden"]
+    },
+    {
+      "id": "pack_boss_duelist",
+      "name": "Inner Sanctum — Thalor, Hollow Arbiter",
+      "zone_id": "zone_ancient_ruins",
+      "pack_level": 13,
+      "par_rounds": 8,
+      "is_boss_encounter": true,
+      "is_roaming": false,
+      "base_exp": 850,
+      "enemy_ids": ["boss_hollow_arbiter"]
+    },
+    {
+      "id": "pack_haven_golem",
+      "name": "Hearthward Tactics Golem Drill",
+      "zone_id": "zone_frontier_haven",
+      "pack_level": 10,
+      "par_rounds": 99,
+      "is_boss_encounter": false,
+      "is_roaming": false,
+      "base_exp": 0,
+      "enemy_ids": ["enemy_practice_golem"]
+    }
+  ]
+}

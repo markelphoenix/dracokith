@@ -1,0 +1,363 @@
+{
+  "schema_version": 1,
+  "ap_cost_by_slots": {
+    "1": { "entry_pct": 0.12, "upkeep_pct": 0.05 },
+    "2": { "entry_pct": 0.18, "upkeep_pct": 0.08 },
+    "3": { "entry_pct": 0.25, "upkeep_pct": 0.10 }
+  },
+  "strain_rules": {
+    "entry_gain": 10,
+    "turn_gain": 8,
+    "starved_upkeep_gain": 10,
+    "overburn_lingering": 30,
+    "max_carryover": 95,
+    "dragon_heal_efficacy": 0.65,
+    "overdrive_min": 50,
+    "overdrive_dmg_mult": 1.20,
+    "overdrive_incoming_mult": 1.15,
+    "feral_min": 80,
+    "feral_dmg_mult": 1.35,
+    "feral_base_chance": 0.35,
+    "feral_per_point_chance": 0.02,
+    "overburn_breath_coeff": 0.55
+  },
+  "chassis": [
+    {
+      "id": "chassis_whelp",
+      "name": "Whelp",
+      "description": "Balanced draconic shell built for steady Breath cycles and HP-draining melee sustain.",
+      "unlocked_by_default": true,
+      "is_bond_hybrid": false,
+      "stat_mults": {
+        "hp": 1.35,
+        "pwr": 1.25,
+        "def": 1.20,
+        "int": 1.25,
+        "mdef": 1.20,
+        "agl": 1.05
+      },
+      "skill_ids": ["skill_drg_breath", "skill_drg_scale_fang"],
+      "palette": {
+        "primary": "#38D4E8",
+        "secondary": "#2B567D",
+        "accent": "#7EF0FF"
+      },
+      "aura_hex": "#7EF0FF"
+    },
+    {
+      "id": "chassis_vanguard",
+      "name": "Vanguard",
+      "description": "Armored striker chassis sacrificing magic bulk for lethal crits, high speed, and armor-piercing cleaves.",
+      "unlocked_by_default": true,
+      "is_bond_hybrid": false,
+      "stat_mults": {
+        "hp": 1.25,
+        "pwr": 1.45,
+        "def": 1.15,
+        "int": 1.10,
+        "mdef": 1.05,
+        "agl": 1.25
+      },
+      "skill_ids": ["skill_drg_rending_dive", "skill_drg_overclock_cleave"],
+      "palette": {
+        "primary": "#29467A",
+        "secondary": "#E3B25B",
+        "accent": "#4CE2FF"
+      },
+      "aura_hex": "#4CE2FF"
+    },
+    {
+      "id": "chassis_bond",
+      "name": "Bond",
+      "description": "Merges Kael with a living Front-Row companion into a bespoke Ally-Resonance Hybrid form.",
+      "unlocked_by_default": true,
+      "is_bond_hybrid": true,
+      "stat_mults": {
+        "hp": 1.00,
+        "pwr": 1.00,
+        "def": 1.00,
+        "int": 1.00,
+        "mdef": 1.00,
+        "agl": 1.00
+      },
+      "skill_ids": ["skill_drg_breath"],
+      "palette": {
+        "primary": "#4A78B8",
+        "secondary": "#F0C869",
+        "accent": "#9EEAFF"
+      },
+      "aura_hex": "#9EEAFF"
+    }
+  ],
+  "ally_hybrids": [
+    {
+      "id": "hybrid_lyra",
+      "partner_hero_id": "hero_lyra",
+      "name": "Sky-Seraph Wyrm",
+      "description": "Winged radiant dragon weaving healing drafts into roaring Wind-Radiant Breath.",
+      "stat_mults": {
+        "hp": 1.40,
+        "pwr": 1.20,
+        "def": 1.15,
+        "int": 1.55,
+        "mdef": 1.45,
+        "agl": 1.25
+      },
+      "bond_rank2_bonus": 0.05,
+      "counter_rate_mult": 1.0,
+      "bonus_elements": ["wind", "radiant"],
+      "skill_ids": ["skill_hyb_aureole_gale", "skill_drg_breath"],
+      "palette": {
+        "primary": "#E8ECF2",
+        "secondary": "#4C88C4",
+        "accent": "#F2C94C"
+      },
+      "aura_hex": "#F2C94C"
+    },
+    {
+      "id": "hybrid_torin",
+      "partner_hero_id": "hero_torin",
+      "name": "Gale-Stalker Drake",
+      "description": "Razor-fast felkin-scaled drake built to dominate Initiative, EX Turns, and guaranteed critical flurries.",
+      "stat_mults": {
+        "hp": 1.30,
+        "pwr": 1.45,
+        "def": 1.05,
+        "int": 1.15,
+        "mdef": 1.05,
+        "agl": 1.50
+      },
+      "bond_rank2_bonus": 0.05,
+      "counter_rate_mult": 1.0,
+      "bonus_elements": ["wind"],
+      "skill_ids": ["skill_hyb_tempest_twinfang", "skill_drg_breath"],
+      "palette": {
+        "primary": "#C87D44",
+        "secondary": "#3D6B4F",
+        "accent": "#7CE69B"
+      },
+      "aura_hex": "#7CE69B"
+    },
+    {
+      "id": "hybrid_brenna",
+      "partner_hero_id": "hero_brenna",
+      "name": "Ironhorn Behemoth",
+      "description": "Horned fortress wyrm with doubled counter rate and barrier-shattering seismic slams.",
+      "stat_mults": {
+        "hp": 1.65,
+        "pwr": 1.50,
+        "def": 1.55,
+        "int": 1.00,
+        "mdef": 1.25,
+        "agl": 0.85
+      },
+      "bond_rank2_bonus": 0.05,
+      "counter_rate_mult": 2.0,
+      "bonus_elements": ["earth"],
+      "skill_ids": ["skill_hyb_aegis_quake", "skill_drg_breath"],
+      "palette": {
+        "primary": "#A84A32",
+        "secondary": "#D4A76A",
+        "accent": "#68A357"
+      },
+      "aura_hex": "#68A357"
+    },
+    {
+      "id": "hybrid_juno",
+      "partner_hero_id": "hero_juno",
+      "name": "Pyro-Coil Wyvern",
+      "description": "Brass-plated artillery wyvern venting rotary flame salvos that prime explosive Fire combos.",
+      "stat_mults": {
+        "hp": 1.35,
+        "pwr": 1.40,
+        "def": 1.15,
+        "int": 1.40,
+        "mdef": 1.15,
+        "agl": 1.15
+      },
+      "bond_rank2_bonus": 0.05,
+      "counter_rate_mult": 1.0,
+      "bonus_elements": ["fire"],
+      "skill_ids": ["skill_hyb_salvo_ignition", "skill_drg_breath"],
+      "palette": {
+        "primary": "#B8432E",
+        "secondary": "#5B4B49",
+        "accent": "#FF9E3D"
+      },
+      "aura_hex": "#FF9E3D"
+    },
+    {
+      "id": "hybrid_nyssa",
+      "partner_hero_id": "hero_nyssa",
+      "name": "Relic-Bloom Leviathan",
+      "description": "Porcelain-and-jade botanical serpent saturating bosses with Water-Umbral Disrupt buildup.",
+      "stat_mults": {
+        "hp": 1.45,
+        "pwr": 1.15,
+        "def": 1.25,
+        "int": 1.50,
+        "mdef": 1.50,
+        "agl": 1.00
+      },
+      "bond_rank2_bonus": 0.05,
+      "counter_rate_mult": 1.0,
+      "bonus_elements": ["water", "umbral"],
+      "skill_ids": ["skill_hyb_mire_bloom", "skill_drg_breath"],
+      "palette": {
+        "primary": "#2F7A70",
+        "secondary": "#E6DFD1",
+        "accent": "#9B6BFF"
+      },
+      "aura_hex": "#9B6BFF"
+    }
+  ],
+  "affinities": [
+    {
+      "id": "affinity_ember",
+      "name": "Ember",
+      "description": "Infuses Dragon form with Fire resonance (+0.10 PWR), Fire resist, Water weakness, and Ember Flare breath.",
+      "element": "fire",
+      "unlocked_by_default": true,
+      "stat_bonus": { "pwr": 0.10 },
+      "resist_element": "fire",
+      "weak_element": "water",
+      "skill_id": "skill_drg_ember_flare",
+      "palette": {
+        "primary": "#D94E28",
+        "secondary": "#FFB347",
+        "accent": "#FF6B2B"
+      },
+      "aura_hex": "#FF6B2B"
+    },
+    {
+      "id": "affinity_gale",
+      "name": "Gale",
+      "description": "Infuses Dragon form with Wind resonance (+0.10 AGL), Wind resist, Earth weakness, and Gale Cyclone breath.",
+      "element": "wind",
+      "unlocked_by_default": true,
+      "stat_bonus": { "agl": 0.10 },
+      "resist_element": "wind",
+      "weak_element": "earth",
+      "skill_id": "skill_drg_gale_cyclone",
+      "palette": {
+        "primary": "#4EB889",
+        "secondary": "#D6F5E3",
+        "accent": "#6DF0B3"
+      },
+      "aura_hex": "#6DF0B3"
+    },
+    {
+      "id": "affinity_tide",
+      "name": "Tide",
+      "description": "Infuses Dragon form with Water resonance (+0.10 INT), Water resist, Fire weakness, and Tide Surge breath.",
+      "element": "water",
+      "unlocked_by_default": true,
+      "stat_bonus": { "int": 0.10 },
+      "resist_element": "water",
+      "weak_element": "fire",
+      "skill_id": "skill_drg_tide_surge",
+      "palette": {
+        "primary": "#2B7AB8",
+        "secondary": "#8EE3F5",
+        "accent": "#38C8F2"
+      },
+      "aura_hex": "#38C8F2"
+    },
+    {
+      "id": "affinity_stone",
+      "name": "Stone",
+      "description": "Infuses Dragon form with Earth resonance (+0.10 DEF), Earth resist, Wind weakness, and Stone Bastion breath.",
+      "element": "earth",
+      "unlocked_by_default": false,
+      "stat_bonus": { "def": 0.10 },
+      "resist_element": "earth",
+      "weak_element": "wind",
+      "skill_id": "skill_drg_stone_bastion",
+      "palette": {
+        "primary": "#9C7B4C",
+        "secondary": "#D4B886",
+        "accent": "#C9A15B"
+      },
+      "aura_hex": "#C9A15B"
+    }
+  ],
+  "catalysts": [
+    {
+      "id": "catalyst_invert",
+      "name": "Invert",
+      "description": "Swaps PWR<->DEF and INT<->MDEF multipliers, flips Affinity elements (Fire<->Water, Wind<->Earth), and grants +15% Crit at +4 turn Strain.",
+      "unlocked_by_default": true,
+      "inverts_element_and_stats": true,
+      "auto_pass_feral": false,
+      "enables_two_step_catastrophe": false,
+      "breath_coeff_bonus": 0.0,
+      "entry_strain_mult": 1.0,
+      "turn_strain_mult": 1.0,
+      "skill_strain_mult": 1.0,
+      "turn_strain_delta": 4,
+      "bonus_crit": 0.15,
+      "stat_bonus": {},
+      "palette": {
+        "primary": "#582C83",
+        "secondary": "#20172E",
+        "accent": "#C45BFF"
+      },
+      "aura_hex": "#C45BFF"
+    },
+    {
+      "id": "catalyst_ascend",
+      "name": "Ascend",
+      "description": "Adds +0.15 to all 6 stat multipliers, +0.08 Breath coefficient, and enables 2-step Tier-4 Dragon Catastrophes at +4 turn Strain.",
+      "unlocked_by_default": true,
+      "inverts_element_and_stats": false,
+      "auto_pass_feral": false,
+      "enables_two_step_catastrophe": true,
+      "breath_coeff_bonus": 0.08,
+      "entry_strain_mult": 1.0,
+      "turn_strain_mult": 1.0,
+      "skill_strain_mult": 1.0,
+      "turn_strain_delta": 4,
+      "bonus_crit": 0.0,
+      "stat_bonus": {
+        "hp": 0.15,
+        "pwr": 0.15,
+        "def": 0.15,
+        "int": 0.15,
+        "mdef": 0.15,
+        "agl": 0.15
+      },
+      "palette": {
+        "primary": "#D4A024",
+        "secondary": "#FFF4CC",
+        "accent": "#FFD966"
+      },
+      "aura_hex": "#FFD966"
+    },
+    {
+      "id": "catalyst_anchor",
+      "name": "Anchor",
+      "description": "Halves Entry and Turn Strain, reduces skill Strain to 0.75x, boosts MDEF (+0.15), and guarantees full control during 80-99% Feral Brink.",
+      "unlocked_by_default": false,
+      "inverts_element_and_stats": false,
+      "auto_pass_feral": true,
+      "enables_two_step_catastrophe": false,
+      "breath_coeff_bonus": 0.0,
+      "entry_strain_mult": 0.50,
+      "turn_strain_mult": 0.50,
+      "skill_strain_mult": 0.75,
+      "turn_strain_delta": 0,
+      "bonus_crit": 0.0,
+      "stat_bonus": {
+        "pwr": -0.10,
+        "int": -0.10,
+        "mdef": 0.15
+      },
+      "palette": {
+        "primary": "#2C5E5A",
+        "secondary": "#A3E4D7",
+        "accent": "#4FD1C5"
+      },
+      "aura_hex": "#4FD1C5"
+    }
+  ]
+}

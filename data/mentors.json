@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "respec_gold_cost": 150,
+  "mentors": [
+    {
+      "id": "mentor_vess",
+      "name": "Vessira the Coiled",
+      "role_title": "Combo Tactician",
+      "description": "A razor-tongued retired Sky-Legion strategist studying Precursor resonance spirals outside the Sunken Reliquary.",
+      "location_zone_id": "zone_ancient_ruins",
+      "unlocked_by_default": false,
+      "growth_deltas": {
+        "hp": 0,
+        "ap": 0,
+        "pwr": 0,
+        "def": -1,
+        "int": 2,
+        "mdef": 0,
+        "agl": 2,
+        "lck": 0
+      },
+      "creed_id": "creed_chain_conductor",
+      "creed_name": "Chain Conductor",
+      "creed_description": "+10% Combo damage; Might/Focus buff durations +1 turn.",
+      "feats": [
+        {
+          "feat_id": "feat_vess_combos_3",
+          "description": "Land 3 Elemental Combos in battle.",
+          "metric": "elemental_combos_landed",
+          "threshold": 3,
+          "unlock_skill_id": "skill_codex_hearth_chorus"
+        },
+        {
+          "feat_id": "feat_vess_fusions_2",
+          "description": "Trigger 2 unique Directional Fusions.",
+          "metric": "unique_fusions_triggered",
+          "threshold": 2,
+          "unlock_skill_id": "skill_codex_prism_spark"
+        },
+        {
+          "feat_id": "feat_vess_burst_600",
+          "description": "Deal at least 600 damage in a single combo chain.",
+          "metric": "max_single_combo_damage",
+          "threshold": 600,
+          "unlock_skill_id": "skill_codex_gale_tempo"
+        }
+      ]
+    },
+    {
+      "id": "mentor_osric",
+      "name": "Old Osric Fin",
+      "role_title": "Field Naturalist & Angler",
+      "description": "A sun-weathered naturalist who sketches monster habits and casts willow lines from Alder Bend Pier.",
+      "location_zone_id": "zone_pastoral_valley",
+      "unlocked_by_default": true,
+      "growth_deltas": {
+        "hp": 6,
+        "ap": 0,
+        "pwr": -1,
+        "def": 0,
+        "int": 0,
+        "mdef": 2,
+        "agl": 0,
+        "lck": 2
+      },
+      "creed_id": "creed_field_scholar",
+      "creed_name": "Field Scholar",
+      "creed_description": "+1 bonus Insight Pip on Guard-Observe; +15% Fishing TECH attraction.",
+      "feats": [
+        {
+          "feat_id": "feat_osric_scans_4",
+          "description": "Scan 4 unique Bestiary entries.",
+          "metric": "bestiary_entries_scanned",
+          "threshold": 4,
+          "unlock_skill_id": "skill_codex_tranquil_calm"
+        },
+        {
+          "feat_id": "feat_osric_fish_3",
+          "description": "Catch 3 unique Fish species at Alder Bend.",
+          "metric": "unique_fish_caught",
+          "threshold": 3,
+          "unlock_skill_id": "skill_codex_tide_tonic"
+        },
+        {
+          "feat_id": "feat_osric_codex_3",
+          "description": "Learn 3 Enemy Codex skills via Guard or Weakness-Break.",
+          "metric": "enemy_codex_skills_learned",
+          "threshold": 3,
+          "unlock_skill_id": "skill_codex_siphon_lure"
+        }
+      ]
+    },
+    {
+      "id": "mentor_halda",
+      "name": "Halda Stone-Beam",
+      "role_title": "Haven Architect",
+      "description": "An Ironhorn master builder raising Hearthward Haven stone by stone and drilling warriors in heavy-arm balance.",
+      "location_zone_id": "zone_frontier_haven",
+      "unlocked_by_default": false,
+      "growth_deltas": {
+        "hp": 8,
+        "ap": 0,
+        "pwr": 2,
+        "def": 2,
+        "int": 0,
+        "mdef": 0,
+        "agl": -1,
+        "lck": 0
+      },
+      "creed_id": "creed_sure_eye_forge",
+      "creed_name": "Sure-Eye Forge",
+      "creed_description": "+15% Accuracy (removes heavy-weapon miss risk) & -4 Equipment Weight.",
+      "feats": [
+        {
+          "feat_id": "feat_halda_ticks_3",
+          "description": "Earn 3 Haven Battle or Discovery Ticks.",
+          "metric": "haven_ticks_earned",
+          "threshold": 3,
+          "unlock_skill_id": "skill_codex_armor_crack"
+        },
+        {
+          "feat_id": "feat_halda_plots_2",
+          "description": "Upgrade 2 Haven Plots to Tier 2.",
+          "metric": "haven_plots_tier2",
+          "threshold": 2,
+          "unlock_skill_id": "skill_codex_iron_rally"
+        },
+        {
+          "feat_id": "feat_halda_meals_2",
+          "description": "Cook 2 unique Campfire Meals.",
+          "metric": "unique_meals_cooked",
+          "threshold": 2,
+          "unlock_skill_id": "skill_codex_bastion_counter"
+        }
+      ]
+    }
+  ]
+}

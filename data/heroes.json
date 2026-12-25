@@ -1,0 +1,413 @@
+{
+  "schema_version": 1,
+  "heroes": [
+    {
+      "id": "hero_kael",
+      "name": "Kael Vyrn",
+      "lineage": "Dragon-Kin",
+      "gender": "male",
+      "archetype": "dragon_kin_lead",
+      "description": "Grounded, warm-hearted, fully spoken Dragon-Kin swordsman carrying an unsealed Dragon-Heart splinter and anchoring the 3-Slot Aspect Loom.",
+      "romanceable": false,
+      "bro_bond": false,
+      "fixed_elements": ["physical"],
+      "field_verb_id": "verb_blade_slash",
+      "field_verb_name": "Blade Slash / Resonance Cut",
+      "starting_row": "front",
+      "starting_slot": 0,
+      "palette": {
+        "primary": "#3B5B8A",
+        "secondary": "#D99B52",
+        "accent": "#38D4E8"
+      },
+      "base_stats_lv1": {
+        "hp": 110,
+        "ap": 30,
+        "pwr": 11,
+        "def": 12,
+        "int": 10,
+        "mdef": 8,
+        "agl": 12,
+        "lck": 15
+      },
+      "growth_per_level": {
+        "hp": 20,
+        "ap": 5,
+        "pwr": 3,
+        "def": 2,
+        "int": 2,
+        "mdef": 2,
+        "agl": 2,
+        "lck": 1
+      },
+      "slice_lv10_stats": {
+        "hp": 290,
+        "ap": 75,
+        "pwr": 38,
+        "def": 30,
+        "int": 28,
+        "mdef": 26,
+        "agl": 30,
+        "lck": 24
+      },
+      "back_row_cp_rate": 0.15,
+      "base_counter_rate": 0.12,
+      "default_equipment": {
+        "weapon_id": "wpn_kael_saber",
+        "armor_id": "arm_traveler_cloak",
+        "accessory_id": null
+      },
+      "base_skill_ids": [
+        "skill_kael_azure_crescent",
+        "skill_kael_ember_cut",
+        "skill_kael_focus_stance",
+        "skill_kael_resonance_spark"
+      ],
+      "kith_art_id": null,
+      "reserve_vent_id": "vent_kael_steady_hearth",
+      "reserve_assist_id": "assist_kael_ember_guard",
+      "bond_vignette_id": null,
+      "favorite_meal_ids": ["meal_gilded_broth"]
+    },
+    {
+      "id": "hero_lyra",
+      "name": "Lyra Solis",
+      "lineage": "Skykin",
+      "gender": "female",
+      "archetype": "skykin_caster_support",
+      "description": "Radiant, quick-witted exiled Sky-Aerie diplomat-scholar serving as moral co-lead, Wind/Radiant caster, and primary Buff Broadcaster.",
+      "romanceable": true,
+      "bro_bond": false,
+      "fixed_elements": ["wind", "radiant"],
+      "field_verb_id": "verb_updraft_glide",
+      "field_verb_name": "Updraft Glide / High-Sight",
+      "starting_row": "front",
+      "starting_slot": 2,
+      "palette": {
+        "primary": "#E8ECF2",
+        "secondary": "#4C88C4",
+        "accent": "#F2C94C"
+      },
+      "base_stats_lv1": {
+        "hp": 96,
+        "ap": 42,
+        "pwr": 13,
+        "def": 15,
+        "int": 17,
+        "mdef": 15,
+        "agl": 16,
+        "lck": 10
+      },
+      "growth_per_level": {
+        "hp": 16,
+        "ap": 8,
+        "pwr": 1,
+        "def": 1,
+        "int": 3,
+        "mdef": 3,
+        "agl": 2,
+        "lck": 2
+      },
+      "slice_lv10_stats": {
+        "hp": 240,
+        "ap": 114,
+        "pwr": 22,
+        "def": 24,
+        "int": 44,
+        "mdef": 42,
+        "agl": 34,
+        "lck": 28
+      },
+      "back_row_cp_rate": 0.20,
+      "base_counter_rate": 0.05,
+      "default_equipment": {
+        "weapon_id": "wpn_lyra_sunrod",
+        "armor_id": "arm_skykin_vestment",
+        "accessory_id": null
+      },
+      "base_skill_ids": [
+        "skill_lyra_gale_needle",
+        "skill_lyra_sunburst",
+        "skill_lyra_windchime_rally",
+        "skill_lyra_aegis_ward"
+      ],
+      "kith_art_id": "kith_lyra_radiant_squall",
+      "reserve_vent_id": "vent_lyra_serene_draft",
+      "reserve_assist_id": "assist_lyra_aerie_cheer",
+      "bond_vignette_id": "vignette_lyra_01",
+      "favorite_meal_ids": ["meal_sweet_orchard_tart", "meal_gilded_broth"]
+    },
+    {
+      "id": "hero_torin",
+      "name": "Torin Varro",
+      "lineage": "Felkin",
+      "gender": "male",
+      "archetype": "felkin_speed_striker",
+      "description": "Sun-striped Felkin scout, high-speed Wind EX-Turn engine, and Kael's fiercely loyal best-bro joyfully devoted to his sweetheart Mina back at Amberhearth.",
+      "romanceable": false,
+      "bro_bond": true,
+      "fixed_elements": ["wind"],
+      "field_verb_id": "verb_pick_lock",
+      "field_verb_name": "Pick Lock / Track Scent",
+      "starting_row": "back",
+      "starting_slot": 3,
+      "palette": {
+        "primary": "#C87D44",
+        "secondary": "#3D6B4F",
+        "accent": "#F0B45B"
+      },
+      "base_stats_lv1": {
+        "hp": 102,
+        "ap": 28,
+        "pwr": 18,
+        "def": 15,
+        "int": 11,
+        "mdef": 13,
+        "agl": 17,
+        "lck": 18
+      },
+      "growth_per_level": {
+        "hp": 18,
+        "ap": 4,
+        "pwr": 2,
+        "def": 1,
+        "int": 1,
+        "mdef": 1,
+        "agl": 3,
+        "lck": 2
+      },
+      "slice_lv10_stats": {
+        "hp": 264,
+        "ap": 64,
+        "pwr": 36,
+        "def": 24,
+        "int": 20,
+        "mdef": 22,
+        "agl": 44,
+        "lck": 36
+      },
+      "back_row_cp_rate": 0.12,
+      "base_counter_rate": 0.12,
+      "default_equipment": {
+        "weapon_id": "wpn_torin_daggers",
+        "armor_id": "arm_felkin_jerkin",
+        "accessory_id": null
+      },
+      "base_skill_ids": [
+        "skill_torin_gale_fang",
+        "skill_torin_quickstep",
+        "skill_torin_hamstring"
+      ],
+      "kith_art_id": "kith_torin_gale_rend",
+      "reserve_vent_id": "vent_torin_slipstream_vent",
+      "reserve_assist_id": "assist_torin_shadow_snap",
+      "bond_vignette_id": "vignette_torin_01",
+      "favorite_meal_ids": ["meal_river_charred_bass", "meal_gilded_broth"]
+    },
+    {
+      "id": "hero_brenna",
+      "name": "Brenna Korr",
+      "lineage": "Ironhorn Clan",
+      "gender": "female",
+      "archetype": "ironhorn_vanguard_tank",
+      "description": "Tall, statuesque, warm-laughing Ironhorn warrior anchoring the frontline as an Earth Counter-Tank and Flat-Barrier crusher.",
+      "romanceable": true,
+      "bro_bond": false,
+      "fixed_elements": ["earth"],
+      "field_verb_id": "verb_heavy_push",
+      "field_verb_name": "Heavy Push / Smash",
+      "starting_row": "front",
+      "starting_slot": 1,
+      "palette": {
+        "primary": "#A84A32",
+        "secondary": "#D4A76A",
+        "accent": "#68A357"
+      },
+      "base_stats_lv1": {
+        "hp": 144,
+        "ap": 24,
+        "pwr": 19,
+        "def": 21,
+        "int": 9,
+        "mdef": 10,
+        "agl": 9,
+        "lck": 11
+      },
+      "growth_per_level": {
+        "hp": 26,
+        "ap": 4,
+        "pwr": 3,
+        "def": 3,
+        "int": 1,
+        "mdef": 2,
+        "agl": 1,
+        "lck": 1
+      },
+      "slice_lv10_stats": {
+        "hp": 378,
+        "ap": 60,
+        "pwr": 46,
+        "def": 48,
+        "int": 18,
+        "mdef": 28,
+        "agl": 18,
+        "lck": 20
+      },
+      "back_row_cp_rate": 0.12,
+      "base_counter_rate": 0.25,
+      "default_equipment": {
+        "weapon_id": "wpn_brenna_maul",
+        "armor_id": "arm_ironhorn_plate",
+        "accessory_id": null
+      },
+      "base_skill_ids": [
+        "skill_brenna_cragbreaker",
+        "skill_brenna_stone_guard",
+        "skill_brenna_taunt_slam"
+      ],
+      "kith_art_id": "kith_brenna_tectonic_rend",
+      "reserve_vent_id": "vent_brenna_stonewall_vent",
+      "reserve_assist_id": "assist_brenna_iron_intercept",
+      "bond_vignette_id": "vignette_brenna_01",
+      "favorite_meal_ids": [
+        "meal_sweet_orchard_tart",
+        "meal_spiced_steppe_stew",
+        "meal_gilded_broth"
+      ]
+    },
+    {
+      "id": "hero_juno",
+      "name": "Juno Greaves",
+      "lineage": "Gearwright",
+      "gender": "female",
+      "archetype": "gearwright_artillery_tinkerer",
+      "description": "Fast-talking, brilliant, playful Gearwright sharpshooter serving as Fire artillery primer/closer and peak Back-Row Strain heat-sink.",
+      "romanceable": true,
+      "bro_bond": false,
+      "fixed_elements": ["fire"],
+      "field_verb_id": "verb_trick_shot",
+      "field_verb_name": "Trick Shot / Tech Relay",
+      "starting_row": "back",
+      "starting_slot": 4,
+      "palette": {
+        "primary": "#B8432E",
+        "secondary": "#5B4B49",
+        "accent": "#FF9E3D"
+      },
+      "base_stats_lv1": {
+        "hp": 105,
+        "ap": 34,
+        "pwr": 13,
+        "def": 17,
+        "int": 16,
+        "mdef": 17,
+        "agl": 10,
+        "lck": 12
+      },
+      "growth_per_level": {
+        "hp": 18,
+        "ap": 6,
+        "pwr": 3,
+        "def": 1,
+        "int": 2,
+        "mdef": 1,
+        "agl": 2,
+        "lck": 2
+      },
+      "slice_lv10_stats": {
+        "hp": 267,
+        "ap": 88,
+        "pwr": 40,
+        "def": 26,
+        "int": 34,
+        "mdef": 26,
+        "agl": 28,
+        "lck": 30
+      },
+      "back_row_cp_rate": 0.15,
+      "base_counter_rate": 0.08,
+      "default_equipment": {
+        "weapon_id": "wpn_juno_carbine",
+        "armor_id": "arm_gearwright_coat",
+        "accessory_id": null
+      },
+      "base_skill_ids": [
+        "skill_juno_spark_shot",
+        "skill_juno_flare_buckshot",
+        "skill_juno_overclock_oil"
+      ],
+      "kith_art_id": "kith_juno_slag_barrage",
+      "reserve_vent_id": "vent_juno_heat_sink",
+      "reserve_assist_id": "assist_juno_covering_salvo",
+      "bond_vignette_id": "vignette_juno_01",
+      "favorite_meal_ids": ["meal_spiced_steppe_stew", "meal_gilded_broth"]
+    },
+    {
+      "id": "hero_nyssa",
+      "name": "Nyssa Orin",
+      "lineage": "Relic-Vessel",
+      "gender": "female",
+      "archetype": "relic_vessel_alchemist",
+      "description": "Alluring, poised living porcelain-and-jade botanical mystic commanding Water/Umbral alchemy, Boss Disrupt buildup, and ancient conservatory lore.",
+      "romanceable": true,
+      "bro_bond": false,
+      "fixed_elements": ["water", "umbral"],
+      "field_verb_id": "verb_aquatic_dive",
+      "field_verb_name": "Aquatic Dive / Root Commune",
+      "starting_row": "back",
+      "starting_slot": 5,
+      "palette": {
+        "primary": "#2F7A70",
+        "secondary": "#E6DFD1",
+        "accent": "#9B6BFF"
+      },
+      "base_stats_lv1": {
+        "hp": 100,
+        "ap": 40,
+        "pwr": 11,
+        "def": 17,
+        "int": 19,
+        "mdef": 17,
+        "agl": 8,
+        "lck": 10
+      },
+      "growth_per_level": {
+        "hp": 17,
+        "ap": 7,
+        "pwr": 1,
+        "def": 1,
+        "int": 3,
+        "mdef": 3,
+        "agl": 2,
+        "lck": 2
+      },
+      "slice_lv10_stats": {
+        "hp": 253,
+        "ap": 103,
+        "pwr": 20,
+        "def": 26,
+        "int": 46,
+        "mdef": 44,
+        "agl": 26,
+        "lck": 28
+      },
+      "back_row_cp_rate": 0.20,
+      "base_counter_rate": 0.05,
+      "default_equipment": {
+        "weapon_id": "wpn_nyssa_lantern",
+        "armor_id": "arm_porcelain_mantle",
+        "accessory_id": null
+      },
+      "base_skill_ids": [
+        "skill_nyssa_brook_lash",
+        "skill_nyssa_nightshade_spore",
+        "skill_nyssa_wither_dew"
+      ],
+      "kith_art_id": "kith_nyssa_abyssal_bloom",
+      "reserve_vent_id": "vent_nyssa_root_grounding",
+      "reserve_assist_id": "assist_nyssa_spore_mend",
+      "bond_vignette_id": "vignette_nyssa_01",
+      "favorite_meal_ids": ["meal_river_charred_bass", "meal_gilded_broth"]
+    }
+  ]
+}

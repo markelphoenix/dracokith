@@ -1,0 +1,592 @@
+{
+  "schema_version": 1,
+  "region_id": "region_sunspire_reach",
+  "difficulty_presets": [
+    {
+      "id": "difficulty_story",
+      "name": "Story",
+      "description": "Relaxed pacing with softer enemy damage, boosted player output, lower Strain gain, and recoverable Overburn.",
+      "enemy_hp_mult": 0.75,
+      "enemy_atk_mult": 0.75,
+      "player_dmg_mult": 1.15,
+      "strain_gain_mult": 0.80,
+      "ironbound_overburn_defeat": false
+    },
+    {
+      "id": "difficulty_normal",
+      "name": "Normal",
+      "description": "Tactically engaging baseline tuning for directional combos, 3+3 swaps, Aspect Looms, and recoverable Overburn.",
+      "enemy_hp_mult": 1.0,
+      "enemy_atk_mult": 1.0,
+      "player_dmg_mult": 1.0,
+      "strain_gain_mult": 1.0,
+      "ironbound_overburn_defeat": false
+    },
+    {
+      "id": "difficulty_hard",
+      "name": "Hard",
+      "description": "Demanding encounters rewarding Formations, Buff Broadcasting, Disrupt timing, and disciplined Strain venting.",
+      "enemy_hp_mult": 1.25,
+      "enemy_atk_mult": 1.20,
+      "player_dmg_mult": 0.95,
+      "strain_gain_mult": 1.10,
+      "ironbound_overburn_defeat": false
+    },
+    {
+      "id": "difficulty_ironbound",
+      "name": "Ironbound",
+      "description": "Opt-in high-stakes mastery mode: hitting 100% Dragon Strain triggers immediate Ironbound Collapse defeat.",
+      "enemy_hp_mult": 1.25,
+      "enemy_atk_mult": 1.20,
+      "player_dmg_mult": 1.0,
+      "strain_gain_mult": 1.15,
+      "ironbound_overburn_defeat": true
+    }
+  ],
+  "zones": [
+    {
+      "id": "zone_pastoral_valley",
+      "name": "Alderbrook Vale",
+      "description": "Sun-warmed hillside river valley linking the Campfire Sanctuary, Sunleaf Glade, Alder Bend Fishing Pier, and Hidden Stone Shrine.",
+      "visual_register": 1,
+      "connected_zone_ids": ["zone_frontier_haven", "zone_ancient_ruins"],
+      "roaming_pack_ids": [
+        "pack_valley_weak",
+        "pack_valley_boars",
+        "pack_valley_kites"
+      ],
+      "hub_ids": [
+        "camp_alder_hearth",
+        "grove_alder_glade",
+        "fish_hole_alder_bend",
+        "shrine_stone_bastion"
+      ]
+    },
+    {
+      "id": "zone_ancient_ruins",
+      "name": "Sunken Reliquary of Veyl",
+      "description": "Oxidized Precursor magitech vault humming with teal containment glass, 3 field-verb puzzles, and 3 contrasting boss archetypes.",
+      "visual_register": 3,
+      "connected_zone_ids": ["zone_pastoral_valley"],
+      "roaming_pack_ids": [
+        "pack_ruins_sentinels",
+        "pack_ruins_mites",
+        "pack_boss_swarm",
+        "pack_boss_warden",
+        "pack_boss_duelist"
+      ],
+      "hub_ids": []
+    },
+    {
+      "id": "zone_frontier_haven",
+      "name": "Hearthward Haven",
+      "description": "Growing frontier settlement reachable by western road or Camp Fast-Beacon, featuring 4 battle-ticked plots and 4 reassignable residents.",
+      "visual_register": 2,
+      "connected_zone_ids": ["zone_pastoral_valley"],
+      "roaming_pack_ids": ["pack_haven_golem"],
+      "hub_ids": [
+        "plot_forge",
+        "plot_fieldcraft",
+        "plot_arena",
+        "plot_respec_shrine"
+      ]
+    }
+  ],
+  "field_obstacles": [
+    {
+      "id": "obs_valley_bramble_gate",
+      "name": "Thorn-Choked Shrine Trail",
+      "description": "Dense briars sealing the creek shortcut toward the Hidden Stone Shrine. Slice clean with Kael's Blade Slash.",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_ids": ["verb_blade_slash"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": "obs_valley_cracked_boulder",
+      "reward_item_ids": ["reagent_sunleaf_herb", "reagent_sunleaf_herb"]
+    },
+    {
+      "id": "obs_valley_cliff_chasm",
+      "name": "Broken Stone Span",
+      "description": "Wind-swept gorge separating the valley overlook chest. Vault across with Lyra's Updraft Glide.",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_ids": ["verb_updraft_glide"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": null,
+      "reward_item_ids": ["acc_gale_feather"]
+    },
+    {
+      "id": "obs_valley_locked_cache",
+      "name": "Ironbound Ranger Cache",
+      "description": "Camouflaged frontier supply chest hidden along a fox-scent trail. Crack open with Torin's Pick Lock.",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_ids": ["verb_pick_lock"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": null,
+      "reward_item_ids": [
+        "consumable_ether_tonic",
+        "consumable_ether_tonic",
+        "reagent_ember_pepper",
+        "reagent_ember_pepper"
+      ]
+    },
+    {
+      "id": "obs_valley_cracked_boulder",
+      "name": "Collapsed Limestone Alcove",
+      "description": "Fractured shale blocking the Hidden Aspect Shrine. Shatter it with Brenna's Heavy Push.",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_ids": ["verb_heavy_push"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": "shrine_stone_bastion",
+      "reward_item_ids": []
+    },
+    {
+      "id": "obs_valley_distant_winch",
+      "name": "Alder Brook Drawbridge Winch",
+      "description": "Brass counterweight perched across the river. Ping the latch with Juno's Trick Shot to lower the direct bridge to Alder Bend Pier.",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_ids": ["verb_trick_shot"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": "fish_hole_alder_bend",
+      "reward_item_ids": []
+    },
+    {
+      "id": "obs_valley_sunken_pool",
+      "name": "Whispering Waterfall Pool",
+      "description": "Clear sunken basin beside the Whispering Elder Tree. Dive with Nyssa's Aquatic Dive to retrieve an Iron Depth Jig and ancient lore.",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_ids": ["verb_aquatic_dive"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": null,
+      "reward_item_ids": ["lure_iron_jig"]
+    },
+    {
+      "id": "obs_ruins_conduit_relay",
+      "name": "Oxidized Prism Relay",
+      "description": "Twin Precursor laser-prism relays spanning the Wing A chasm. Energize with Juno's Trick Shot to drop the Swarm Chamber barrier.",
+      "zone_id": "zone_ancient_ruins",
+      "required_verb_ids": ["verb_trick_shot"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": "pack_boss_swarm",
+      "reward_item_ids": []
+    },
+    {
+      "id": "obs_ruins_obelisk_seal",
+      "name": "Resonant Dragon Obelisk",
+      "description": "Ancient draconic frequency seal barring Wing B's Guardian Vault. Strike in resonance with Kael's Blade Slash.",
+      "zone_id": "zone_ancient_ruins",
+      "required_verb_ids": ["verb_blade_slash"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": "pack_boss_warden",
+      "reward_item_ids": []
+    },
+    {
+      "id": "obs_ruins_flooded_sluice",
+      "name": "Flooded Coolant Bulkhead",
+      "description": "Submerged pressure valve paired with a seized steel bulkhead guarding the Inner Sanctum. Vent with Nyssa's Aquatic Dive, then force open with Brenna's Heavy Push.",
+      "zone_id": "zone_ancient_ruins",
+      "required_verb_ids": ["verb_aquatic_dive", "verb_heavy_push"],
+      "grants_haven_tick": true,
+      "unlocks_target_id": "pack_boss_duelist",
+      "reward_item_ids": []
+    }
+  ],
+  "forage_nodes": [
+    {
+      "id": "forage_sun_hare",
+      "name": "Darting Sun-Hare",
+      "description": "Swift meadow hare darting across Sunleaf Glade. Tag cleanly with Juno's Trick Shot.",
+      "hub_id": "grove_alder_glade",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_id": "verb_trick_shot",
+      "reagent_id": "reagent_venison_cut",
+      "quantity": 2
+    },
+    {
+      "id": "forage_truffle_patch",
+      "name": "Scent-Hidden Truffle Patch",
+      "description": "Warming ember-pepper roots buried under mossy alder roots. Uncover with Torin's Track Scent.",
+      "hub_id": "grove_alder_glade",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_id": "verb_pick_lock",
+      "reagent_id": "reagent_ember_pepper",
+      "quantity": 2
+    },
+    {
+      "id": "forage_orchard_tree",
+      "name": "Orchard Fruit Tree",
+      "description": "Sun-heavy wild berry tree shading the northern glade. Shake loose ripe fruit with Brenna's Heavy Push.",
+      "hub_id": "grove_alder_glade",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_id": "verb_heavy_push",
+      "reagent_id": "reagent_orchard_berry",
+      "quantity": 2
+    },
+    {
+      "id": "forage_dew_spring",
+      "name": "Dew-Moss Spring",
+      "description": "Cool mineral pool cradling fresh sunleaf fronds. Harvest beneath the waterline with Nyssa's Aquatic Dive.",
+      "hub_id": "grove_alder_glade",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_id": "verb_aquatic_dive",
+      "reagent_id": "reagent_sunleaf_herb",
+      "quantity": 2
+    }
+  ],
+  "aspect_shrines": [
+    {
+      "id": "shrine_stone_bastion",
+      "name": "Monolith of Anchor & Stone",
+      "description": "Moss-draped obsidian dragon obelisk tucked behind Alderbrook's collapsed shale alcove. Awakens Earth Affinity and the Feral-steadying Anchor Catalyst.",
+      "zone_id": "zone_pastoral_valley",
+      "required_verb_id": "verb_blade_slash",
+      "grants_haven_tick": true,
+      "unlock_aspect_ids": ["affinity_stone", "catalyst_anchor"]
+    }
+  ],
+  "bond_vignettes": [
+    {
+      "id": "vignette_lyra_01",
+      "hero_id": "hero_lyra",
+      "hub_id": "camp_alder_hearth",
+      "title": "Feathers Above the Smog",
+      "bond_type": "romance_harmonious",
+      "bond_xp_reward": 15,
+      "summary": "Lyra tends a scorched pinion beside the hearth, confiding why she left the Sky-Aerie and steadying Kael's lingering draconic pulse.",
+      "lines": [
+        {
+          "speaker": "hero_lyra",
+          "text": "Hold still a moment, Kael. Your pulse is still drumming like thunder from those copper spires—and no, I am not lecturing you."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "You always say you're not lecturing right before you inspect my collarbone like a field medic. How's that pinion?"
+        },
+        {
+          "speaker": "hero_lyra",
+          "text": "Singed at the tip, nothing a steady wind won't mend. Back in the Sky-Aerie, the elders called surface fires 'regrettable weather.' Watching them close the clouds while towns choked underneath was the day I chose exile."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "I'm glad you flew down here, Lyra. Even if you keep calling me out whenever I push the Dragon-Heart too hard."
+        },
+        {
+          "speaker": "hero_lyra",
+          "text": "Here—put your hand over mine for a breath. Feel that? When you share the fire with us, it stops feeling like a curse. Stay warm beside us, Kael... beside me."
+        }
+      ]
+    },
+    {
+      "id": "vignette_torin_01",
+      "hero_id": "hero_torin",
+      "hub_id": "camp_alder_hearth",
+      "title": "Carving for Amberhearth",
+      "bond_type": "bro_bond",
+      "bond_xp_reward": 15,
+      "summary": "Torin whittles a river-stone pendant for his sweetheart Mina back at Amberhearth and seals an unshakable brotherhood pact with Kael.",
+      "lines": [
+        {
+          "speaker": "hero_torin",
+          "text": "Don't laugh, brother—it's supposed to be a mountain finch, not a squashed turnip. Mina's going to know I carved it with a throwing knife."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Mina kept your crooked cedar whistle on her shelf in Amberhearth for three winters, Torin. She's going to love it the second Haven's courier route opens."
+        },
+        {
+          "speaker": "hero_torin",
+          "text": "Heh, fair point. Speaking of hearts—don't think I haven't noticed Lyra, Brenna, Juno, and even Miss Porcelain hovering ten inches closer whenever your Strain flares up."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Hey, they're keeping me from turning the valley into a crater. Mostly."
+        },
+        {
+          "speaker": "hero_torin",
+          "text": "Raise your mug anyway. You keep this whole wild family breathing down in those ruins, brother, and I'll make sure you're standing best man when Mina finally makes me put down my knives."
+        }
+      ]
+    },
+    {
+      "id": "vignette_brenna_01",
+      "hero_id": "hero_brenna",
+      "hub_id": "camp_alder_hearth",
+      "title": "Weight of the Hammer",
+      "bond_type": "romance_harmonious",
+      "bond_xp_reward": 15,
+      "summary": "Brenna tests Kael's stance beside the campfire, lowering her helm with warm affection when he holds firm against her strength.",
+      "lines": [
+        {
+          "speaker": "hero_brenna",
+          "text": "Plant your heels, Dragon-Kin. No Aspect Loom, no tricks—just meet my shoulder and see if you move an inch."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Oof—alright, you hit like a landslide, Brenna! Wait... neither of us slid back."
+        },
+        {
+          "speaker": "hero_brenna",
+          "text": "Ha! Not a half-step! Most men either boast until I flatten them or tiptoe around Ironhorn steel like I'm a monument instead of flesh and blood."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Hard to treat you like a statue after watching you sneak a second orchard tart before anyone wakes up."
+        },
+        {
+          "speaker": "hero_brenna",
+          "text": "Keep your voice down, you menace. Still... I've never met a man who could shoulder a Dragon's heat and still keep such gentle hands afterward. Save me a seat by your fire tonight, Kael."
+        }
+      ]
+    },
+    {
+      "id": "vignette_juno_01",
+      "hero_id": "hero_juno",
+      "hub_id": "camp_alder_hearth",
+      "title": "Calibration Check",
+      "bond_type": "romance_harmonious",
+      "bond_xp_reward": 15,
+      "summary": "Juno syncs her carbine's thermal coils with Kael's draconic pulse, teasing him playfully as sparks fly between them.",
+      "lines": [
+        {
+          "speaker": "hero_juno",
+          "text": "Hold still, tall-and-scaly! If I don't sync these brass heat-sink coils to your resonance frequency, next time I vent your Strain my goggles might whistle off into orbit."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Juno, you've got soot across your nose and you're leaning about three inches from my chest. Is this actually calibration?"
+        },
+        {
+          "speaker": "hero_juno",
+          "text": "Strictly thermal diagnostics! Whoa—hear that dial jump? Your heart's running twenty beats hot, Kael Vyrn. Can't blame the Reliquary for that spike."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "You're impossible. You know you don't have to hide behind workshop jokes when you check on me, right?"
+        },
+        {
+          "speaker": "hero_juno",
+          "text": "Heh... caught me. Old-world machines break people who try to run solo. Whenever your fire runs too bright, pass the heat to me—in battle and after dark. Deal?"
+        }
+      ]
+    },
+    {
+      "id": "vignette_nyssa_01",
+      "hero_id": "hero_nyssa",
+      "hub_id": "camp_alder_hearth",
+      "title": "Warmth in Porcelain",
+      "bond_type": "romance_harmonious",
+      "bond_xp_reward": 15,
+      "summary": "Nyssa warms her porcelain hands by the hearth, discovering that her mossy blossoms bloom only beside Kael's living ember.",
+      "lines": [
+        {
+          "speaker": "hero_nyssa",
+          "text": "Observe my sleeves, Kael. Three centuries in Solvayne's glass conservatory produced only grey moss—yet one evening beside your embers, and violet blossoms unfold."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "They suit you, Nyssa. And your hands aren't nearly as cold as they were the day we pulled you out of the reed-basin."
+        },
+        {
+          "speaker": "hero_nyssa",
+          "text": "I was crafted to preserve specimens without ever touching them. Watching Torin carve for a distant love, hearing Brenna laugh, tasting river bass charred over wood... it unsettles every archive index I hold."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "You're not a specimen on a shelf anymore. You're with us because you chose to walk out."
+        },
+        {
+          "speaker": "hero_nyssa",
+          "text": "Then teach me a mortal phrase I find no footnote for: how one belongs completely to someone without ever being owned. Starting with your hand, Kael."
+        }
+      ]
+    }
+  ],
+  "moral_choices": [
+    {
+      "id": "choice_reliquary_seal",
+      "title": "The Stasis Cradle of Veyl",
+      "prompt": "Twelve slumbering mortal minds drift inside Archon Solvayne's crystalline Stasis Cradle, suspended in painless artificial bliss. How will you answer the Reliquary Core?",
+      "description": "A clearly telegraphed moral crossroads shaping your Ending Flag, companion affirmations, and final slice relic.",
+      "zone_id": "zone_ancient_ruins",
+      "options": [
+        {
+          "id": "moral_release_remnants",
+          "label": "Shatter the Cradle — Mortal Freedom",
+          "description": "Break Solvayne's gilded stasis so the sleeping echoes find real peace instead of endless curated dreams. Sets ending_flag_defiance and grants Unbound Horizon Crest.",
+          "ending_flag": "ending_flag_defiance",
+          "affirming_hero_ids": ["hero_lyra", "hero_brenna"],
+          "reward_item_id": "acc_unbound_crest",
+          "reaction_lines": [
+            {
+              "speaker": "hero_kael",
+              "text": "No one gets to lock living souls in glass and call it mercy. Rest easy—you're free."
+            },
+            {
+              "speaker": "hero_lyra",
+              "text": "The Sky-Aerie called stillness peace too. You proved them wrong with one swing, Kael."
+            },
+            {
+              "speaker": "hero_brenna",
+              "text": "Clean strike, Dragon-Kin. A hard waking life beats a gilded cage every day of the week."
+            },
+            {
+              "speaker": "hero_torin",
+              "text": "Feel the air clear out already? Come on, let's bring word back to Hearthward Haven."
+            }
+          ]
+        },
+        {
+          "id": "moral_preserve_archive",
+          "label": "Tap the Cradle — Measured Stewardship",
+          "description": "Decouple the Cradle from Solvayne's control lattice and transfer its preserved memories safely into Hearthward Haven's archive. Sets ending_flag_stewardship and grants Veyl Archive Lens.",
+          "ending_flag": "ending_flag_stewardship",
+          "affirming_hero_ids": ["hero_juno", "hero_nyssa"],
+          "reward_item_id": "acc_archive_lens",
+          "reaction_lines": [
+            {
+              "speaker": "hero_kael",
+              "text": "We sever Solvayne's tether, not their stories. Juno, Nyssa—help me route their memories home to Haven's archive."
+            },
+            {
+              "speaker": "hero_juno",
+              "text": "Bypassing the Precursor lock now—hah! Not a single volt goes back to Solvayne, and centuries of craft survive intact!"
+            },
+            {
+              "speaker": "hero_nyssa",
+              "text": "Thank you, Kael. Remembering the fallen with open eyes is the finest defiance we can offer an Archon."
+            },
+            {
+              "speaker": "hero_lyra",
+              "text": "Careful and compassionate—typical of you. Let's bring this archive back into the sunlight."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "ng_plus_vaults": [
+    {
+      "id": "vault_solvayne_echo_01",
+      "zone_id": "zone_ancient_ruins",
+      "requires_flag": "ng_plus_unlocked",
+      "title": "Archon Solvayne's Log 01: The Mercy of Glass",
+      "locked_hint": "Sealed by Resonance Echo — unlocks on New Game+ (or via F1 Playtest Flag) to reveal Archon Solvayne's private memory log.",
+      "log_text": "Entry 01 — Sunspire Reliquary. They call my cradles cages because they have never watched an unbound Dragon-Heart burn a continent to ash in a single night. When Strain hits one hundred, mortal love does not quench the fire—it turns to cinders first. If glass stillness is tyranny, let history damn me; at least tomorrow will still have a sky.",
+      "lines": [
+        {
+          "speaker": "archon_solvayne",
+          "text": "Record under private seal. Twelve volunteers entered the Veyl Cradle tonight before the Rift-Fire reached the valley."
+        },
+        {
+          "speaker": "archon_solvayne",
+          "text": "If a future Dragon-Kin ever breaks this lock—listen closely. I did not seal your bloodline out of hatred. I watched my own sister hit Overburn and beg me to freeze the wind before she scorched her town."
+        },
+        {
+          "speaker": "archon_solvayne",
+          "text": "If you truly found companions strong enough to drink your fire and walk away smiling... then perhaps my glass was never needed after all."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "He wasn't just a tyrant... he was terrified of losing everyone to the same fire I carry. All the more reason to show him we don't have to burn alone."
+        }
+      ],
+      "reward_item_id": "acc_solvayne_prism",
+      "reward_banner_id": "banner_solvayne_echo_01"
+    }
+  ],
+  "campfire_banter": [
+    {
+      "id": "banter_valley_arrival",
+      "title": "Warmth of Alderbrook",
+      "trigger_condition": "zone_pastoral_valley",
+      "participant_hero_ids": ["hero_kael", "hero_torin", "hero_lyra"],
+      "lines": [
+        {
+          "speaker": "hero_torin",
+          "text": "Smell that cedar smoke, Kael? Beats sleeping on wet Reliquary grates by a hundred miles."
+        },
+        {
+          "speaker": "hero_lyra",
+          "text": "And Osric promised the bass are biting near Alder Bend Pier—if anyone remembers to cook them before Brenna raids the berry basket."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Let's check the Aspect Loom, grab a hot meal, and clear those valley trails before heading into Veyl."
+        }
+      ]
+    },
+    {
+      "id": "banter_ruins_strain",
+      "title": "Sharing the Fire",
+      "trigger_condition": "delve_strain_gte_50",
+      "participant_hero_ids": ["hero_kael", "hero_juno", "hero_brenna"],
+      "lines": [
+        {
+          "speaker": "hero_juno",
+          "text": "Whoa, Kael—your collar rune's glowing bright enough to roast marshmallows! Next fight, keep me in Back Row and I'll bleed thirty-five Strain straight through my Heat-Sink."
+        },
+        {
+          "speaker": "hero_brenna",
+          "text": "Or leave me up front with the Dragon heat and watch Tectonic Rend split that Warden's barrier clean in half."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Having five people who literally turn my overload into fuel still feels unreal. Thanks, both of you."
+        }
+      ]
+    },
+    {
+      "id": "banter_harmonious_hearth",
+      "title": "Found Family Around the Embers",
+      "trigger_condition": "multi_romance_rank2",
+      "participant_hero_ids": [
+        "hero_kael",
+        "hero_lyra",
+        "hero_brenna",
+        "hero_juno",
+        "hero_nyssa",
+        "hero_torin"
+      ],
+      "lines": [
+        {
+          "speaker": "hero_lyra",
+          "text": "Pour another ladle of gilded broth, Juno—Brenna promised to share the firelight without hogging Kael's left shoulder."
+        },
+        {
+          "speaker": "hero_brenna",
+          "text": "Ha! There's plenty of Dragon-Kin to go around, Skykin—and Nyssa already claimed the blanket on his right."
+        },
+        {
+          "speaker": "hero_nyssa",
+          "text": "The warmth is evenly distributed and my vines are blooming. I detect zero statistical discord."
+        },
+        {
+          "speaker": "hero_juno",
+          "text": "Look at Kael grinning like he won the whole Sunspire Reach! Hey, don't forget to save a toast for Torin and Mina too."
+        },
+        {
+          "speaker": "hero_torin",
+          "text": "Cheers to the best camp on Vaelora! Wait till Mina hears how peacefully you five sorted yourselves out."
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Wouldn't trade a single one of you for all the Archon relics on the continent."
+        }
+      ]
+    }
+  ],
+  "npcs": [
+    {
+      "id": "npc_kipp_barter",
+      "name": "Kipp the Pearl-Gill",
+      "role": "Amphibious Barter Trader & Stamp Card Keeper",
+      "zone_id": "zone_pastoral_valley",
+      "hub_id": "fish_hole_alder_bend"
+    },
+    {
+      "id": "npc_respec_keeper",
+      "name": "Archivist Orlo",
+      "role": "Respec Shrine Keeper & Tactics Golem Steward",
+      "zone_id": "zone_frontier_haven",
+      "hub_id": "plot_respec_shrine"
+    }
+  ]
+}

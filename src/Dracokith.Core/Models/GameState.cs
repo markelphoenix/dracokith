@@ -1,0 +1,298 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Dracokith.Core.Data;
+using Dracokith.Core.Rng;
+
+namespace Dracokith.Core.Models;
+
+/// <summary>
+/// Root persistent game state model — 100% round-trip serializable to/from JSON
+/// for instant F1 Playtest Snapshots and Anywhere Quick-Save / Auto-Save.
+/// </summary>
+public sealed class GameState
+{
+    private static readonly JsonSerializerOptions IndentedJsonOptions = BalanceDataLoader.CreateJsonOptions(writeIndented: true);
+    private static readonly JsonSerializerOptions CompactJsonOptions = BalanceDataLoader.CreateJsonOptions(writeIndented: false);
+
+    [JsonPropertyName("save_schema_version")]
+    public int SaveSchemaVersion { get; set; } = 1;
+
+    [JsonPropertyName("difficulty_preset")]
+    public DifficultyPreset DifficultyPreset { get; set; } = DifficultyPreset.Normal;
+
+    [JsonPropertyName("is_ng_plus")]
+    public bool IsNgPlus { get; set; }
+
+    /// <summary>
+    /// Serialized 64-bit internal state of <see cref="SplitMix64Rng"/> for deterministic save/resume.
+    /// </summary>
+    [JsonPropertyName("rng_state")]
+    public ulong RngState { get; set; } = SplitMix64Rng.DefaultSeed;
+
+    /// <summary>
+    /// F1 Playtest Overlay flag locking RNG to <see cref="NeutralDeterministicRng"/> (0.5).
+    /// </summary>
+    [JsonPropertyName("use_neutral_rng")]
+    public bool UseNeutralRng { get; set; }
+
+    /// <summary>
+    /// F1 Playtest Overlay flag enabling detailed formula breakdown logs.
+    /// </summary>
+    [JsonPropertyName("show_exact_math_log")]
+    public bool ShowExactMathLog { get; set; }
+
+    [JsonPropertyName("zenny")]
+    public int Zenny { get; set; } = 250;
+
+    [JsonPropertyName("party_xp_bank")]
+    public int PartyXpBank { get; set; }
+
+    [JsonPropertyName("active_zone_id")]
+    public string ActiveZoneId { get; set; } = "zone_pastoral_valley";
+
+    [JsonPropertyName("active_field_leader_index")]
+    public int ActiveFieldLeaderIndex { get; set; }
+
+    [JsonPropertyName("player_position")]
+    public Vec3 PlayerPosition { get; set; } = Vec3.Zero;
+
+    [JsonPropertyName("party")]
+    public PartyState Party { get; set; } = new();
+
+    [JsonPropertyName("mentors")]
+    public MentorProgressState Mentors { get; set; } = new();
+
+    [JsonPropertyName("bonds")]
+    public BondState Bonds { get; set; } = new();
+
+    [JsonPropertyName("fishing")]
+    public FishingState Fishing { get; set; } = new();
+
+    [JsonPropertyName("haven")]
+    public HavenState Haven { get; set; } = new();
+
+    [JsonPropertyName("world_slice")]
+    public WorldSliceState WorldSlice { get; set; } = new();
+
+    [JsonPropertyName("telemetry")]
+    public TelemetryLog Telemetry { get; set; } = new();
+
+    [JsonPropertyName("ironbound_grade")]
+    public string? IronboundGrade { get; set; }
+
+    [JsonPropertyName("ironbound_collapses")]
+    public int IronboundCollapses { get; set; }
+
+    [JsonPropertyName("play_time_seconds")]
+    public double PlayTimeSeconds { get; set; }
+
+    /// <summary>
+    /// Creates a deterministic, fully populated Level-10 Vertical Slice starting <see cref="GameState"/>
+    /// initialized directly from the loaded <see cref="BalanceDatabase"/>.
+    /// </summary>
+    public static GameState CreateVerticalSliceDefault(
+        BalanceDatabase db,
+        DifficultyPreset difficulty = DifficultyPreset.Normal,
+        ulong rngSeed = SplitMix64Rng.DefaultSeed,
+        bool isNgPlus = false)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+
+        var state = new GameState
+        {
+            DifficultyPreset = difficulty,
+            IsNgPlus = isNgPlus,
+            RngState = rngSeed,
+            Zenny = 250,
+            PartyXpBank = 0,
+            ActiveZoneId = "zone_pastoral_valley",
+            ActiveFieldLeaderIndex = 0,
+            PlayerPosition = Vec3.Zero
+        };
+
+        state.WorldSlice.NgPlusVaultUnlocked = isNgPlus;
+
+        // Order heroes by starting_slot (0..5) so FrontIndices=[0,1,2] and BackIndices=[3,4,5] match spec.
+        List<HeroDefinition> orderedHeroes = db.Heroes.Values
+            .OrderBy(h => h.StartingSlot)
+            .ThenBy(h => h.Id, StringComparer.Ordinal)
+            .ToList();
+
+        for (int i = 0; i < orderedHeroes.Count; i++)
+        {
+            HeroDefinition def = orderedHeroes[i];
+            int equipHpBonus = 0;
+            if (!string.IsNullOrWhiteSpace(def.DefaultEquipment.WeaponId) &&
+                db.Equipment.TryGetValue(def.DefaultEquipment.WeaponId, out EquipmentDefinition? wpn))
+            {
+                equipHpBonus += wpn.StatBonuses.Hp;
+            }
+
+            if (!string.IsNullOrWhiteSpace(def.DefaultEquipment.ArmorId) &&
+                db.Equipment.TryGetValue(def.DefaultEquipment.ArmorId, out EquipmentDefinition? arm))
+            {
+                equipHpBonus += arm.StatBonuses.Hp;
+            }
+
+            if (!string.IsNullOrWhiteSpace(def.DefaultEquipment.AccessoryId) &&
+                db.Equipment.TryGetValue(def.DefaultEquipment.AccessoryId, out EquipmentDefinition? acc))
+            {
+                equipHpBonus += acc.StatBonuses.Hp;
+            }
+
+            var heroState = new HeroRuntimeState
+            {
+                HeroId = def.Id,
+                Level = 10,
+                Exp = 0,
+                CurrentHp = Math.Max(1, def.SliceLv10Stats.Hp + equipHpBonus),
+                CurrentAp = def.SliceLv10Stats.Ap,
+                ExhaustionStacks = 0,
+                HasDrained = false,
+                ActiveMentorId = null,
+                MentorHistory = [new MentorLevelSegment { MentorId = null, Levels = 9 }]
+            };
+
+            state.Party.Heroes.Add(heroState);
+            state.Party.EquippedWeapons[def.Id] = def.DefaultEquipment.WeaponId;
+            state.Party.EquippedArmor[def.Id] = def.DefaultEquipment.ArmorId;
+            state.Party.EquippedAccessories[def.Id] = def.DefaultEquipment.AccessoryId;
+            state.Mentors.CumulativeMentorGrowthDeltas[def.Id] = StatBlock.Zero;
+
+            if (def.Romanceable || def.BroBond)
+            {
+                state.Bonds.AffinityScores[def.Id] = 0;
+                state.Bonds.BondRanks[def.Id] = 1;
+            }
+        }
+
+        // Default unlocked Aspect Loom entries
+        foreach (ChassisDefinition chassis in db.Chassis.Values)
+        {
+            if (chassis.UnlockedByDefault)
+            {
+                state.Party.UnlockedAspectIds.Add(chassis.Id);
+            }
+        }
+
+        foreach (AffinityDefinition affinity in db.Affinities.Values)
+        {
+            if (affinity.UnlockedByDefault)
+            {
+                state.Party.UnlockedAspectIds.Add(affinity.Id);
+            }
+        }
+
+        foreach (CatalystDefinition catalyst in db.Catalysts.Values)
+        {
+            if (catalyst.UnlockedByDefault)
+            {
+                state.Party.UnlockedAspectIds.Add(catalyst.Id);
+            }
+        }
+
+        // Default unlocked Mentors (if any are marked unlocked_by_default)
+        state.Mentors.EnsureCanonicalMetrics();
+        foreach (MentorDefinition mentor in db.Mentors.Values)
+        {
+            if (mentor.UnlockedByDefault)
+            {
+                state.Mentors.UnlockedMentorIds.Add(mentor.Id);
+            }
+        }
+
+        // Default Fishing Rods & starter Lures
+        state.Fishing.UnlockedRodIds.Clear();
+        foreach (FishingRodDefinition rod in db.FishingRods.Values)
+        {
+            if (rod.UnlockedByDefault)
+            {
+                state.Fishing.UnlockedRodIds.Add(rod.Id);
+            }
+        }
+
+        if (db.FishingRods.ContainsKey("rod_willow_caster"))
+        {
+            state.Fishing.EquippedRodId = "rod_willow_caster";
+            state.Fishing.UnlockedRodIds.Add("rod_willow_caster");
+        }
+
+        foreach (FishingLureDefinition lure in db.FishingLures.Values)
+        {
+            if (lure.UnlockedByDefault)
+            {
+                state.Party.AddItem(lure.Id, 1);
+            }
+        }
+
+        if (db.FishingLures.ContainsKey("lure_topwater_popper"))
+        {
+            state.Fishing.EquippedLureId = "lure_topwater_popper";
+            if (state.Party.GetItemCount("lure_topwater_popper") == 0)
+            {
+                state.Party.AddItem("lure_topwater_popper", 1);
+            }
+        }
+        else if (db.FishingLures.Values.FirstOrDefault(l => l.UnlockedByDefault) is { } firstLure)
+        {
+            state.Fishing.EquippedLureId = firstLure.Id;
+        }
+
+        // Starter consumables
+        if (db.Consumables.ContainsKey("consumable_herb_salve"))
+        {
+            state.Party.AddItem("consumable_herb_salve", 3);
+        }
+
+        if (db.Consumables.ContainsKey("consumable_ether_tonic"))
+        {
+            state.Party.AddItem("consumable_ether_tonic", 2);
+        }
+
+        // Default Haven plots and resident assignments
+        foreach (HavenPlotDefinition plot in db.HavenPlots.Values)
+        {
+            state.Haven.PlotLevels[plot.Id] = plot.StartingTier;
+            state.Haven.PlotUpgradeTicksRemaining[plot.Id] = 0;
+            state.Haven.PlotUpgradeInProgress[plot.Id] = false;
+        }
+
+        foreach (HavenResidentDefinition resident in db.HavenResidents.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(resident.DefaultPlotId))
+            {
+                state.Haven.ResidentAssignments[resident.Id] = resident.DefaultPlotId;
+            }
+        }
+
+        return state;
+    }
+
+    /// <summary>
+    /// Serializes this <see cref="GameState"/> to deterministic JSON for Quick-Save or F1 Snapshots.
+    /// </summary>
+    public string ToJson(bool indented = true) =>
+        JsonSerializer.Serialize(this, indented ? IndentedJsonOptions : CompactJsonOptions);
+
+    /// <summary>
+    /// Deserializes a <see cref="GameState"/> snapshot from JSON and ensures canonical metric keys exist.
+    /// </summary>
+    public static GameState FromJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            throw new ArgumentException("Save snapshot JSON cannot be empty.", nameof(json));
+        }
+
+        GameState? state = JsonSerializer.Deserialize<GameState>(json, CompactJsonOptions)
+            ?? throw new JsonException("Deserialized GameState was null.");
+
+        state.Mentors.EnsureCanonicalMetrics();
+        return state;
+    }
+
+    /// <summary>
+    /// Produces a complete deep copy via JSON round-trip (useful for F1 Playtest Snapshot restore points).
+    /// </summary>
+    public GameState DeepClone() => FromJson(ToJson(indented: false));
+}

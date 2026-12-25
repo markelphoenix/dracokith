@@ -1,0 +1,240 @@
+using System.Text.Json.Serialization;
+
+namespace Dracokith.Core.Models;
+
+/// <summary>
+/// Persistent progression state for the 3 task-based mentors, all 9 canonical feat metrics,
+/// unlocked mentor codex skills, and cumulative per-hero growth deltas for exact Growth Respec.
+/// </summary>
+public sealed class MentorProgressState
+{
+    [JsonPropertyName("unlocked_mentor_ids")]
+    public HashSet<string> UnlockedMentorIds { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Tracked party feat counters keyed by the 9 canonical metrics in <see cref="CanonicalFeatMetrics"/>.
+    /// </summary>
+    [JsonPropertyName("feat_counters")]
+    public Dictionary<string, int> FeatCounters { get; set; } = CreateDefaultFeatCounters();
+
+    [JsonPropertyName("completed_feat_ids")]
+    public HashSet<string> CompletedFeatIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("unlocked_mentor_skill_ids")]
+    public HashSet<string> UnlockedMentorSkillIds { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Distinct Directional Fusion skill IDs triggered (backs <c>unique_fusions_triggered</c>).
+    /// </summary>
+    [JsonPropertyName("unique_fusions_triggered")]
+    public HashSet<string> UniqueFusionsTriggered { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Distinct Campfire Meal IDs cooked (backs <c>unique_meals_cooked</c>).
+    /// </summary>
+    [JsonPropertyName("unique_meals_cooked")]
+    public HashSet<string> UniqueMealsCooked { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Cumulative mentor stat growth deltas per hero ID for exact Lv1-&gt;LvN stat math and Growth Respec.
+    /// </summary>
+    [JsonPropertyName("cumulative_mentor_growth_deltas")]
+    public Dictionary<string, StatBlock> CumulativeMentorGrowthDeltas { get; set; } = new(StringComparer.Ordinal);
+
+    public static Dictionary<string, int> CreateDefaultFeatCounters()
+    {
+        var counters = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (string metric in CanonicalFeatMetrics.AllList)
+        {
+            counters[metric] = 0;
+        }
+        return counters;
+    }
+
+    public void EnsureCanonicalMetrics()
+    {
+        foreach (string metric in CanonicalFeatMetrics.AllList)
+        {
+            FeatCounters.TryAdd(metric, 0);
+        }
+    }
+
+    public int GetMetric(string metric) =>
+        FeatCounters.TryGetValue(metric, out int val) ? val : 0;
+
+    public int IncrementMetric(string metric, int delta = 1)
+    {
+        int next = GetMetric(metric) + delta;
+        FeatCounters[metric] = next;
+        return next;
+    }
+
+    public int SetMaxMetric(string metric, int candidateValue)
+    {
+        int current = GetMetric(metric);
+        int next = Math.Max(current, candidateValue);
+        FeatCounters[metric] = next;
+        return next;
+    }
+
+    public StatBlock GetCumulativeDelta(string heroId) =>
+        CumulativeMentorGrowthDeltas.TryGetValue(heroId, out StatBlock? delta) ? delta : StatBlock.Zero;
+}
+
+/// <summary>
+/// Harmonious pro-harem romance (Lyra/Brenna/Juno/Nyssa) and loyal bro-bond (Torin) state.
+/// </summary>
+public sealed class BondState
+{
+    public const int BondRank2XpThreshold = 25;
+    public const int MaxBattleBondXpPerFight = 15;
+
+    [JsonPropertyName("affinity_scores")]
+    public Dictionary<string, int> AffinityScores { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("bond_ranks")]
+    public Dictionary<string, int> BondRanks { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("seen_vignette_ids")]
+    public HashSet<string> SeenVignetteIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("romance_milestone_flags")]
+    public HashSet<string> RomanceMilestoneFlags { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("bro_bond_milestone_flags")]
+    public HashSet<string> BroBondMilestoneFlags { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("battle_bond_xp_earned_this_fight")]
+    public Dictionary<string, int> BattleBondXpEarnedThisFight { get; set; } = new(StringComparer.Ordinal);
+
+    public int GetAffinityScore(string heroId) =>
+        AffinityScores.TryGetValue(heroId, out int score) ? score : 0;
+
+    public int GetBondRank(string heroId) =>
+        BondRanks.TryGetValue(heroId, out int rank) ? Math.Max(1, rank) : 1;
+}
+
+/// <summary>
+/// Rhythm-tactile fishing gear, caught species log, 6-box Angler Stamp Card, and barter state (§9.1).
+/// </summary>
+public sealed class FishingState
+{
+    public const int MaxStampCardBoxes = 6;
+
+    [JsonPropertyName("equipped_rod_id")]
+    public string EquippedRodId { get; set; } = "rod_willow_caster";
+
+    [JsonPropertyName("equipped_lure_id")]
+    public string EquippedLureId { get; set; } = "lure_topwater_popper";
+
+    [JsonPropertyName("unlocked_rod_ids")]
+    public HashSet<string> UnlockedRodIds { get; set; } = new(StringComparer.Ordinal) { "rod_willow_caster" };
+
+    [JsonPropertyName("caught_species_ids")]
+    public HashSet<string> CaughtSpeciesIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("species_catch_counts")]
+    public Dictionary<string, int> SpeciesCatchCounts { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Completed boxes on Kipp's 6-box Angler Stamp Card [0..6].
+    /// </summary>
+    [JsonPropertyName("stamp_card_boxes")]
+    public int StampCardBoxes { get; set; }
+
+    [JsonPropertyName("claimed_stamp_milestones")]
+    public HashSet<int> ClaimedStampMilestones { get; set; } = [];
+
+    [JsonPropertyName("barter_points_balance")]
+    public int BarterPointsBalance { get; set; }
+
+    [JsonPropertyName("total_barter_points_spent")]
+    public int TotalBarterPointsSpent { get; set; }
+
+    [JsonPropertyName("total_catches")]
+    public int TotalCatches { get; set; }
+}
+
+/// <summary>
+/// Hearthward Haven battle-tick progression, 4 plot levels &amp; build queues, 4 resident assignments, and Arena state (§9.3).
+/// </summary>
+public sealed class HavenState
+{
+    [JsonPropertyName("total_battle_ticks")]
+    public int TotalBattleTicks { get; set; }
+
+    [JsonPropertyName("plot_levels")]
+    public Dictionary<string, int> PlotLevels { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("plot_upgrade_ticks_remaining")]
+    public Dictionary<string, int> PlotUpgradeTicksRemaining { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("plot_upgrade_in_progress")]
+    public Dictionary<string, bool> PlotUpgradeInProgress { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Map of <c>resident_id -&gt; plot_id</c> for the 4 freely reassignable residents.
+    /// </summary>
+    [JsonPropertyName("resident_assignments")]
+    public Dictionary<string, string> ResidentAssignments { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("cleared_arena_challenge_ids")]
+    public HashSet<string> ClearedArenaChallengeIds { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Active Practice Golem configuration (<c>"neutral"</c>, <c>"flat_barrier_100"</c>, <c>"disrupt_test"</c>).
+    /// </summary>
+    [JsonPropertyName("practice_golem_mode")]
+    public string PracticeGolemMode { get; set; } = "neutral";
+
+    public int GetPlotLevel(string plotId) =>
+        PlotLevels.TryGetValue(plotId, out int level) ? level : 1;
+}
+
+/// <summary>
+/// Persistent vertical-slice exploration, obstacle/pack/forage/shrine flags, moral choice, NG+ vault, and UX state.
+/// </summary>
+public sealed class WorldSliceState
+{
+    [JsonPropertyName("cleared_obstacle_ids")]
+    public HashSet<string> ClearedObstacleIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("defeated_pack_ids")]
+    public HashSet<string> DefeatedPackIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("respawn_pack_ids")]
+    public HashSet<string> RespawnPackIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("looted_shrine_ids")]
+    public HashSet<string> LootedShrineIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("looted_forage_node_ids")]
+    public HashSet<string> LootedForageNodeIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("selected_moral_choice_id")]
+    public string? SelectedMoralChoiceId { get; set; }
+
+    [JsonPropertyName("moral_choices_by_node")]
+    public Dictionary<string, string> MoralChoicesByNode { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("ending_flags")]
+    public HashSet<string> EndingFlags { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("ng_plus_vault_unlocked")]
+    public bool NgPlusVaultUnlocked { get; set; }
+
+    [JsonPropertyName("ng_plus_vault_viewed")]
+    public bool NgPlusVaultViewed { get; set; }
+
+    /// <summary>
+    /// Combat playback speed multiplier (<c>1</c>, <c>2</c>, or <c>4</c>).
+    /// </summary>
+    [JsonPropertyName("combat_speed_multiplier")]
+    public int CombatSpeedMultiplier { get; set; } = 1;
+
+    [JsonPropertyName("visited_zone_ids")]
+    public HashSet<string> VisitedZoneIds { get; set; } = new(StringComparer.Ordinal) { "zone_pastoral_valley" };
+
+    [JsonPropertyName("triggered_banter_ids")]
+    public HashSet<string> TriggeredBanterIds { get; set; } = new(StringComparer.Ordinal);
+}
