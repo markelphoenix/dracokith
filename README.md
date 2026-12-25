@@ -23,12 +23,20 @@ dotnet build Dracokith.sln
 dotnet test
 
 # 3. Launch the playable Sunspire Reach vertical slice in Godot 4.8
+#    (Windows one-click launcher — auto-locates Godot 4.8 .NET and rebuilds C# if stale)
+.\playtest.cmd
+#    (Or run directly with Godot 4.8 .NET on PATH / open godot/project.godot and press F5)
 godot4 --path godot
-# (Or open godot/project.godot directly in the Godot 4.8 .NET Editor and press F5)
 
-# 4. Run the automated headless Godot 4.8 runtime integration smoke test
-godot4 --headless --path godot -- --smoke-test
+# 4. Create a Windows Desktop playtest shortcut pointing to this repo
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\create-playtest-shortcut.ps1
+
+# 5. Run the automated headless Godot 4.8 runtime integration smoke test
+.\playtest.cmd -SmokeTest
+#    (Or directly: godot4 --headless --path godot -- --smoke-test)
 ```
+
+> **Windows Playtest Shortcut & Flags:** Running `scripts/create-playtest-shortcut.ps1` creates **`Dracokith Playtest.lnk`** on your Desktop pointing to this repo so edits to `data/*.json` hot-reload live (`F1`) and C# changes rebuild automatically before launch. Useful launcher flags for `playtest.cmd` / `scripts/playtest.ps1`: `-Editor` (open in Godot 4.8 Editor), `-ForceBuild`, `-NoBuild`, `-SmokeTest`, or `-GodotPath <exe>` (`create-playtest-shortcut.ps1` also supports `-Direct`, `-Editor`, `-Name`, and `-Destination`).
 
 > **Tip:** From the Title Screen you can start a fresh journey in **Alderbrook Vale** with any of the 4 difficulty presets (`Story`, `Normal`, `Hard`, `Ironbound`) + optional **NG+ Mode**, load any saved playtest snapshot, or jump straight into the **Practice Golem Arena** / **3-Boss Rush Sandbox**.
 
@@ -99,6 +107,10 @@ An exhaustive, cross-verified 8-dossier research foundation analyzing every *Bre
 dracokith/
 ├── README.md
 ├── Dracokith.sln                                               # .NET 10 solution (Core, Tests, Godot)
+├── playtest.cmd                                                # Double-clickable Windows playtest launcher (auto-builds C# when stale)
+├── scripts/
+│   ├── playtest.ps1                                            # Godot 4.8 (.NET) discovery, incremental C# build, and playtest/editor/smoke launcher
+│   └── create-playtest-shortcut.ps1                            # Creates Windows Desktop shortcut (.lnk) pointing to this repo
 ├── data/                                                       # 8 external hot-reloadable JSON balance tables
 │   ├── aspects.json                                            # 3 Chassis, 5 Bond Hybrids, 4 Affinities, 3 Catalysts, Strain rules
 │   ├── enemies.json                                            # 9 enemies/bosses/Practice Golem & 9 encounter packs
