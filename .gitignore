@@ -1,0 +1,81 @@
+# ==============================================================================
+# Godot 4 (.NET / C#)
+# ==============================================================================
+.godot/
+godot/.godot/
+**/.godot/
+
+# Godot Mono / C# cache & crash dumps
+.mono/
+**/.mono/
+data_*/
+mono_crash.*.json
+
+# Imported translations (automatically generated from CSV files)
+*.translation
+
+# Export presets & local runtime overrides (may contain secrets/machine paths)
+export_presets.cfg
+override.cfg
+
+# Build / export output directories
+android/
+builds/
+exports/
+
+# ==============================================================================
+# .NET / C# / MSBuild / NuGet
+# ==============================================================================
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+TestResults/
+artifacts/
+
+*.user
+*.userosscache
+*.suo
+*.sln.docstates
+*.userprefs
+*.cache
+*.pidb
+*.booproj
+
+.vs/
+.dotnet/
+
+# NuGet packages & legacy lock files
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+# Test coverage & result artifacts
+*.coverage
+*.coveragexml
+*.trx
+
+# ==============================================================================
+# IDEs & Editors
+# ==============================================================================
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ==============================================================================
+# OS Files
+# ==============================================================================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.directory
+.Trash-*
