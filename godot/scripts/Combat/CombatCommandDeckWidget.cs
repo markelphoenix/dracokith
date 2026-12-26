@@ -81,9 +81,12 @@ internal sealed partial class ActiveHeroSwapHeader : PanelContainer
         }
 
         string ord = CombatHudFormatters.FormatOrdinalSlot(frontSlot);
+        string shortName = hero.IsDragon
+            ? CombatHudFormatters.Truncate(hero.DisplayName, 9)
+            : CombatHudFormatters.FormatFirstName(hero.DisplayName, 9);
         _heroLabel.Text = string.IsNullOrEmpty(ord)
-            ? CombatHudFormatters.Truncate(hero.DisplayName, 10)
-            : $"{ord} {CombatHudFormatters.Truncate(hero.DisplayName, 8)}";
+            ? shortName
+            : $"{ord} {shortName}";
         _heroLabel.Modulate = hero.IsDragon ? UiThemeFactory.DraconicAzure : UiThemeFactory.AntiqueGoldBright;
 
         _swapCueLabel.Visible = canShowSwap;

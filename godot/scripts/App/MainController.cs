@@ -485,8 +485,8 @@ public partial class MainController : Node
             AnchorRight = 0.82f,
             AnchorTop = 0.0f,
             AnchorBottom = 0.0f,
-            OffsetTop = 14f,
-            OffsetBottom = 58f
+            OffsetTop = 58f,
+            OffsetBottom = 100f
         };
         _toastPanel.AddThemeStyleboxOverride("panel", CreateToastStyle());
         toastHost.AddChild(_toastPanel);

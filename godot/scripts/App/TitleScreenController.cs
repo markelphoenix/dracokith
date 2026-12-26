@@ -194,14 +194,14 @@ public partial class TitleScreenController : Control
 
         var margin = new MarginContainer();
         margin.SetAnchorsPreset(LayoutPreset.FullRect);
-        margin.AddThemeConstantOverride("margin_left", 36);
-        margin.AddThemeConstantOverride("margin_right", 36);
-        margin.AddThemeConstantOverride("margin_top", 26);
-        margin.AddThemeConstantOverride("margin_bottom", 22);
+        margin.AddThemeConstantOverride("margin_left", 32);
+        margin.AddThemeConstantOverride("margin_right", 32);
+        margin.AddThemeConstantOverride("margin_top", 16);
+        margin.AddThemeConstantOverride("margin_bottom", 14);
         AddChild(margin);
 
         var rootVBox = new VBoxContainer();
-        rootVBox.AddThemeConstantOverride("separation", 16);
+        rootVBox.AddThemeConstantOverride("separation", 10);
         margin.AddChild(rootVBox);
 
         // Top Title Header Banner
@@ -210,21 +210,21 @@ public partial class TitleScreenController : Control
         rootVBox.AddChild(headerPanel);
 
         var headerRow = new HBoxContainer();
-        headerRow.AddThemeConstantOverride("separation", 18);
+        headerRow.AddThemeConstantOverride("separation", 16);
         headerPanel.AddChild(headerRow);
 
         var titleColumn = new VBoxContainer
         {
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        titleColumn.AddThemeConstantOverride("separation", 4);
+        titleColumn.AddThemeConstantOverride("separation", 2);
         headerRow.AddChild(titleColumn);
 
         var emblemTag = new Label
         {
             Text = "2.5D HD-2D TACTICAL JRPG  •  VAELORA"
         };
-        emblemTag.AddThemeFontSizeOverride("font_size", 13);
+        emblemTag.AddThemeFontSizeOverride("font_size", 12);
         emblemTag.AddThemeColorOverride("font_color", UiThemeFactory.DraconicAzure);
         titleColumn.AddChild(emblemTag);
 
@@ -232,7 +232,7 @@ public partial class TitleScreenController : Control
         {
             Text = "DRACOKITH — SUNSPIRE REACH"
         };
-        titleLabel.AddThemeFontSizeOverride("font_size", 36);
+        titleLabel.AddThemeFontSizeOverride("font_size", 30);
         titleLabel.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
         titleColumn.AddChild(titleLabel);
 
@@ -241,13 +241,13 @@ public partial class TitleScreenController : Control
             Text = "Sunspire Reach — Travel, forge bonds, awaken the Dragon-Heart Loom, and gather your found family across Alderbrook Vale.",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        subtitleLabel.AddThemeFontSizeOverride("font_size", 14);
+        subtitleLabel.AddThemeFontSizeOverride("font_size", 13);
         subtitleLabel.AddThemeColorOverride("font_color", UiThemeFactory.TextMuted);
         titleColumn.AddChild(subtitleLabel);
 
         _dragonShowcaseRect = new TextureRect
         {
-            CustomMinimumSize = new Vector2(92, 92),
+            CustomMinimumSize = new Vector2(72, 72),
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize
         };
@@ -259,7 +259,7 @@ public partial class TitleScreenController : Control
         {
             SizeFlagsVertical = SizeFlags.ExpandFill
         };
-        bodyRow.AddThemeConstantOverride("separation", 22);
+        bodyRow.AddThemeConstantOverride("separation", 18);
         rootVBox.AddChild(bodyRow);
 
         // Left Column: Found-Family Showcase & Quick Sandbox Overview
@@ -271,7 +271,7 @@ public partial class TitleScreenController : Control
         bodyRow.AddChild(leftPanel);
 
         var leftVBox = new VBoxContainer();
-        leftVBox.AddThemeConstantOverride("separation", 12);
+        leftVBox.AddThemeConstantOverride("separation", 10);
         leftPanel.AddChild(leftVBox);
 
         var rosterHeading = new Label
@@ -329,21 +329,21 @@ public partial class TitleScreenController : Control
         {
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        rightVBox.AddThemeConstantOverride("separation", 10);
+        rightVBox.AddThemeConstantOverride("separation", 5);
         rightScroll.AddChild(rightVBox);
 
         var setupHeading = new Label
         {
             Text = "EXPEDITION SETUP"
         };
-        setupHeading.AddThemeFontSizeOverride("font_size", 16);
+        setupHeading.AddThemeFontSizeOverride("font_size", 14);
         setupHeading.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
         rightVBox.AddChild(setupHeading);
 
         // Difficulty Selector Grid
         var diffGrid = new GridContainer { Columns = 2 };
         diffGrid.AddThemeConstantOverride("h_separation", 8);
-        diffGrid.AddThemeConstantOverride("v_separation", 6);
+        diffGrid.AddThemeConstantOverride("v_separation", 4);
         rightVBox.AddChild(diffGrid);
 
         AddDifficultyButton(diffGrid, DifficultyPreset.Story, "Story");
@@ -355,7 +355,7 @@ public partial class TitleScreenController : Control
         {
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _difficultyDescriptionLabel.AddThemeFontSizeOverride("font_size", 13);
+        _difficultyDescriptionLabel.AddThemeFontSizeOverride("font_size", 11);
         _difficultyDescriptionLabel.AddThemeColorOverride("font_color", UiThemeFactory.TextMuted);
         rightVBox.AddChild(_difficultyDescriptionLabel);
 
@@ -366,7 +366,7 @@ public partial class TitleScreenController : Control
             Text = "New Game+ Mode (Unseal Solvayne Vault Immediately)",
             ButtonPressed = false
         };
-        _ngPlusToggle.AddThemeFontSizeOverride("font_size", 14);
+        _ngPlusToggle.AddThemeFontSizeOverride("font_size", 13);
         _ngPlusToggle.Toggled += OnNgPlusToggled;
         rightVBox.AddChild(_ngPlusToggle);
 
@@ -375,9 +375,9 @@ public partial class TitleScreenController : Control
         {
             Name = "BtnStartNewAdventure",
             Text = "Start New Adventure",
-            CustomMinimumSize = new Vector2(0, 46)
+            CustomMinimumSize = new Vector2(0, 38)
         };
-        _startNewGameButton.AddThemeFontSizeOverride("font_size", 16);
+        _startNewGameButton.AddThemeFontSizeOverride("font_size", 15);
         _startNewGameButton.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
         _startNewGameButton.AddThemeStyleboxOverride("normal", CreatePrimaryAdventureButtonStyle(isHover: false));
         _startNewGameButton.AddThemeStyleboxOverride("hover", CreatePrimaryAdventureButtonStyle(isHover: true));
@@ -387,10 +387,10 @@ public partial class TitleScreenController : Control
 
         var adventureCaption = new Label
         {
-            Text = "Begin solo as Kael Vyrn — travel Alderbrook Vale, experience story beats, and recruit companions organically.",
+            Text = "Start solo as Kael — travel Alderbrook Vale, unlock mechanics, and recruit companions organically.",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        adventureCaption.AddThemeFontSizeOverride("font_size", 12);
+        adventureCaption.AddThemeFontSizeOverride("font_size", 11);
         adventureCaption.AddThemeColorOverride("font_color", UiThemeFactory.TextMuted);
         rightVBox.AddChild(adventureCaption);
 
@@ -399,18 +399,18 @@ public partial class TitleScreenController : Control
         {
             Name = "BtnStartFullRosterSandbox",
             Text = "Full-Roster Sandbox (Lv 10)",
-            CustomMinimumSize = new Vector2(0, 40)
+            CustomMinimumSize = new Vector2(0, 32)
         };
-        _startSandboxButton.AddThemeFontSizeOverride("font_size", 14);
+        _startSandboxButton.AddThemeFontSizeOverride("font_size", 13);
         _startSandboxButton.Pressed += OnStartSandboxPressed;
         rightVBox.AddChild(_startSandboxButton);
 
         var sandboxCaption = new Label
         {
-            Text = "Jump straight in with all 6 Lv 10 heroes, 3 zones, and vertical-slice systems unlocked.",
+            Text = "All 6 Lv 10 heroes, 3 zones, and vertical-slice systems unlocked immediately.",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        sandboxCaption.AddThemeFontSizeOverride("font_size", 12);
+        sandboxCaption.AddThemeFontSizeOverride("font_size", 11);
         sandboxCaption.AddThemeColorOverride("font_color", UiThemeFactory.TextMuted);
         rightVBox.AddChild(sandboxCaption);
 
@@ -421,7 +421,7 @@ public partial class TitleScreenController : Control
         {
             Text = "INSTANT COMBAT SANDBOX"
         };
-        sandboxLabel.AddThemeFontSizeOverride("font_size", 14);
+        sandboxLabel.AddThemeFontSizeOverride("font_size", 13);
         sandboxLabel.AddThemeColorOverride("font_color", UiThemeFactory.DraconicAzure);
         rightVBox.AddChild(sandboxLabel);
 
@@ -434,8 +434,9 @@ public partial class TitleScreenController : Control
             Name = "BtnQuickPracticeGolem",
             Text = "Practice Golem Arena",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 38)
+            CustomMinimumSize = new Vector2(0, 30)
         };
+        practiceBtn.AddThemeFontSizeOverride("font_size", 13);
         practiceBtn.Pressed += OnQuickPracticeArenaPressed;
         sandboxRow.AddChild(practiceBtn);
 
@@ -444,8 +445,9 @@ public partial class TitleScreenController : Control
             Name = "BtnQuickBossRush",
             Text = "3-Boss Rush Sandbox",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 38)
+            CustomMinimumSize = new Vector2(0, 30)
         };
+        bossRushBtn.AddThemeFontSizeOverride("font_size", 13);
         bossRushBtn.Pressed += OnQuickBossRushPressed;
         sandboxRow.AddChild(bossRushBtn);
 
@@ -456,7 +458,7 @@ public partial class TitleScreenController : Control
         {
             Text = "CONTINUE / LOAD PLAYTEST SNAPSHOT"
         };
-        snapHeading.AddThemeFontSizeOverride("font_size", 14);
+        snapHeading.AddThemeFontSizeOverride("font_size", 13);
         snapHeading.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGold);
         rightVBox.AddChild(snapHeading);
 
@@ -467,23 +469,29 @@ public partial class TitleScreenController : Control
         _snapshotOption = new OptionButton
         {
             Name = "OptionSnapshotSlots",
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 28)
         };
+        _snapshotOption.AddThemeFontSizeOverride("font_size", 13);
         snapRow.AddChild(_snapshotOption);
 
         _loadSnapshotButton = new Button
         {
             Name = "BtnLoadSnapshot",
-            Text = "Load Slot"
+            Text = "Load Slot",
+            CustomMinimumSize = new Vector2(0, 28)
         };
+        _loadSnapshotButton.AddThemeFontSizeOverride("font_size", 13);
         _loadSnapshotButton.Pressed += OnLoadSnapshotPressed;
         snapRow.AddChild(_loadSnapshotButton);
 
         var refreshSnapBtn = new Button
         {
             Name = "BtnRefreshSnapshots",
-            Text = "Refresh"
+            Text = "Refresh",
+            CustomMinimumSize = new Vector2(0, 28)
         };
+        refreshSnapBtn.AddThemeFontSizeOverride("font_size", 13);
         refreshSnapBtn.Pressed += OnRefreshSnapshotsPressed;
         snapRow.AddChild(refreshSnapBtn);
 
@@ -491,7 +499,7 @@ public partial class TitleScreenController : Control
         {
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _snapshotStatusLabel.AddThemeFontSizeOverride("font_size", 12);
+        _snapshotStatusLabel.AddThemeFontSizeOverride("font_size", 11);
         _snapshotStatusLabel.AddThemeColorOverride("font_color", UiThemeFactory.TextMuted);
         rightVBox.AddChild(_snapshotStatusLabel);
 
@@ -506,16 +514,20 @@ public partial class TitleScreenController : Control
         {
             Name = "BtnOpenPlaytestDrawer",
             Text = "Open F1 Playtest Drawer",
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 28)
         };
+        f1Btn.AddThemeFontSizeOverride("font_size", 13);
         f1Btn.Pressed += OnOpenDebugOverlayPressed;
         utilRow.AddChild(f1Btn);
 
         var quitBtn = new Button
         {
             Name = "BtnTitleQuit",
-            Text = "Quit"
+            Text = "Quit",
+            CustomMinimumSize = new Vector2(0, 28)
         };
+        quitBtn.AddThemeFontSizeOverride("font_size", 13);
         quitBtn.Pressed += OnQuitPressed;
         utilRow.AddChild(quitBtn);
 
@@ -631,8 +643,10 @@ public partial class TitleScreenController : Control
             Name = $"BtnDifficulty{preset}",
             Text = label,
             ToggleMode = true,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 28)
         };
+        btn.AddThemeFontSizeOverride("font_size", 13);
         btn.Pressed += () => SelectDifficulty(preset);
         parent.AddChild(btn);
         _difficultyButtons[preset] = btn;

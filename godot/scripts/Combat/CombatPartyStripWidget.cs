@@ -328,7 +328,10 @@ internal sealed partial class CombatPartyStripWidget : VBoxContainer
             view.Panel.AddThemeStyleboxOverride("panel", style);
 
             string prefix = isActive ? "▸" : string.Empty;
-            view.NameLabel.Text = $"{prefix}{CombatHudFormatters.Truncate(hero.DisplayName, 9)}";
+            string frontShort = hero.IsDragon
+                ? CombatHudFormatters.Truncate(hero.DisplayName, 11)
+                : CombatHudFormatters.FormatFirstName(hero.DisplayName, 11);
+            view.NameLabel.Text = $"{prefix}{frontShort}";
             view.NameLabel.Modulate = !hero.IsAlive
                 ? UiThemeFactory.TextDisabled
                 : (hero.IsDragon
@@ -425,7 +428,7 @@ internal sealed partial class CombatPartyStripWidget : VBoxContainer
                             : (isHovered ? UiThemeFactory.DraconicAzure : new Color(UiThemeFactory.DraconicAzure, 0.55f))));
 
                 chip.Panel.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateCombatPillStyle(borderCol, bgAlpha: 0.84f, padH: 6, padV: 3));
-                chip.NameLabel.Text = $"⇄ {CombatHudFormatters.Truncate(bh.DisplayName, 7)}";
+                chip.NameLabel.Text = $"⇄ {CombatHudFormatters.FormatFirstName(bh.DisplayName, 8)}";
                 chip.NameLabel.Modulate = !bh.IsAlive
                     ? UiThemeFactory.TextDisabled
                     : (isVentQueued ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextLight);

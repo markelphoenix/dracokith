@@ -583,7 +583,7 @@ internal sealed partial class CombatTopStripWidget : Control
             if (hasVentChip)
             {
                 CombatantState? vActor = FormationRules.GetHeroAtSlot(combat, combat.QueuedReserveVent!.ActorSlotIndex);
-                _ventRibbonLabel.Text = $"✦ {CombatHudFormatters.Truncate(vActor?.DisplayName ?? "Vent", 8)}";
+                _ventRibbonLabel.Text = $"✦ {CombatHudFormatters.FormatFirstName(vActor?.DisplayName ?? "Vent", 8)}";
                 _ventRibbonChip.Visible = true;
             }
             else
@@ -620,7 +620,9 @@ internal sealed partial class CombatTopStripWidget : Control
                     ? ProceduralSpriteFactory.GetHeroSprite(actorDefId, db)
                     : ProceduralSpriteFactory.GetEnemySprite(actorDefId);
 
-                string shortName = CombatHudFormatters.Truncate(entry.DisplayName, 7);
+                string shortName = entry.IsPlayer
+                    ? CombatHudFormatters.FormatFirstName(entry.DisplayName, 8)
+                    : CombatHudFormatters.Truncate(entry.DisplayName, 8);
                 bool isActiveActor = entry.IsPlayer && entry.SlotOrEnemyIndex == vm.ActiveFrontSlot;
                 chip.NameLabel.Text = inChain ? $"⚡{shortName}" : shortName;
                 chip.NameLabel.Modulate = !entry.IsPlayer

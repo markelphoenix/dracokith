@@ -314,6 +314,19 @@ internal static class CombatHudFormatters
         _ => string.Empty
     };
 
+    public static string FormatFirstName(string displayName, int maxLen = 10)
+    {
+        if (string.IsNullOrWhiteSpace(displayName))
+        {
+            return string.Empty;
+        }
+
+        ReadOnlySpan<char> trimmed = displayName.AsSpan().Trim();
+        int spaceIdx = trimmed.IndexOf(' ');
+        string first = spaceIdx > 0 ? trimmed.Slice(0, spaceIdx).ToString() : trimmed.ToString();
+        return Truncate(first, maxLen);
+    }
+
     public static string Truncate(string s, int maxLen) =>
         s.Length <= maxLen ? s : string.Concat(s.AsSpan(0, Math.Max(1, maxLen - 1)), "…");
 
