@@ -19,6 +19,7 @@ public abstract partial class ZoneBase3D : Node3D
     private readonly Dictionary<string, Vector3> _spawnPoints = new(StringComparer.Ordinal);
     private readonly List<RoamingEnemy3D> _roamingEnemies = [];
     private readonly List<InteractableNode3D> _interactables = [];
+    private readonly List<StoryTriggerArea3D> _storyTriggers = [];
     private readonly List<FloatingPopup3D> _activePopups = [];
 
     private InteractableNode3D? _highlightedInteractable;
@@ -100,6 +101,14 @@ public abstract partial class ZoneBase3D : Node3D
             }
         }
 
+        for (int i = 0; i < _storyTriggers.Count; i++)
+        {
+            if (GodotObject.IsInstanceValid(_storyTriggers[i]))
+            {
+                _storyTriggers[i].RefreshFromSession();
+            }
+        }
+
         if (Player is not null && GodotObject.IsInstanceValid(Player))
         {
             Player.SyncActiveLeaderVisual(showBadge: false);
@@ -141,6 +150,8 @@ public abstract partial class ZoneBase3D : Node3D
 
     public Node3D InteractablesRoot { get; private set; } = null!;
 
+    public Node3D StoryTriggersRoot { get; private set; } = null!;
+
     public IsometricCamera3D Camera { get; private set; } = null!;
 
     public PlayerPartyController3D Player { get; private set; } = null!;
@@ -150,6 +161,21 @@ public abstract partial class ZoneBase3D : Node3D
     public IReadOnlyList<RoamingEnemy3D> RoamingEnemies => _roamingEnemies;
 
     public IReadOnlyList<InteractableNode3D> Interactables => _interactables;
+
+    public IReadOnlyList<StoryTriggerArea3D> StoryTriggers => _storyTriggers;
+
+    public StoryTriggerArea3D? FindStoryTrigger(string beatId)
+    {
+        for (int i = 0; i < _storyTriggers.Count; i++)
+        {
+            if (string.Equals(_storyTriggers[i].BeatId, beatId, StringComparison.Ordinal))
+            {
+                return _storyTriggers[i];
+            }
+        }
+
+        return null;
+    }
 
     public InteractableNode3D? FindInteractable(string interactableId)
     {
@@ -188,6 +214,9 @@ public abstract partial class ZoneBase3D : Node3D
         InteractablesRoot = new Node3D { Name = "Interactables" };
         AddChild(InteractablesRoot);
 
+        StoryTriggersRoot = new Node3D { Name = "StoryTriggers" };
+        AddChild(StoryTriggersRoot);
+
         Camera = new IsometricCamera3D { Name = "IsometricCamera" };
         AddChild(Camera);
 
@@ -213,7 +242,9 @@ public abstract partial class ZoneBase3D : Node3D
             OnWorldMapClicked = OpenWorldMapShortcut,
             OnCycleLeaderClicked = () =>
             {
-                if (InputActive && GameSession.Instance is { IsInitialized: true } session)
+                if (InputActive &&
+                    GameSession.Instance is { IsInitialized: true } session &&
+                    session.State.Party.Heroes.Count > 1)
                 {
                     session.CycleFieldLeader(1);
                     ProceduralAudioEngine.Instance?.PlayUiMove();
@@ -267,14 +298,14 @@ public abstract partial class ZoneBase3D : Node3D
         if (@event.IsActionPressed(GameSession.InputActions.OpenCampMenu))
         {
             OpenCampOrMapShortcut();
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
             return;
         }
 
         if (@event.IsActionPressed(GameSession.InputActions.OpenCodexMenu))
         {
             OpenCodexMentorsShortcut();
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
         }
     }
 
@@ -370,13 +401,21 @@ public abstract partial class ZoneBase3D : Node3D
             return;
         }
 
-        ProceduralAudioEngine.Instance?.PlayUiConfirm();
         if (string.Equals(ZoneId, MicroContinentEngine.ValleyZoneId, StringComparison.Ordinal))
         {
+            if (!session.HasFeature(CanonicalFeatureFlags.CampfireLoops))
+            {
+                ProceduralAudioEngine.Instance?.PlayUiCancel();
+                session.ShowToast("Alderbrook Sanctuary Hearth opens once Lyra joins your party!");
+                return;
+            }
+
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
             session.RequestOverlay("campfire", "camp_alder_hearth");
         }
         else
         {
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
             session.RequestOverlay("world_map", ZoneId);
         }
     }
@@ -386,6 +425,14 @@ public abstract partial class ZoneBase3D : Node3D
         GameSession? session = GameSession.Instance;
         if (session is null || !session.IsInitialized)
         {
+            return;
+        }
+
+        if (!session.HasFeature(CanonicalFeatureFlags.ScanCodex) &&
+            !session.HasFeature(CanonicalFeatureFlags.MentorsCodex))
+        {
+            ProceduralAudioEngine.Instance?.PlayUiCancel();
+            session.ShowToast("The Party Skill Codex opens once Torin joins your party!");
             return;
         }
 
@@ -588,6 +635,29 @@ public abstract partial class ZoneBase3D : Node3D
         if (!res.Success)
         {
             ProceduralAudioEngine.Instance?.PlayUiCancel();
+            if (session.Db.FieldObstacles.TryGetValue(obstacleId, out FieldObstacleDefinition? def))
+            {
+                var missingVerbs = new List<string>();
+                for (int i = 0; i < def.RequiredVerbIds.Count; i++)
+                {
+                    if (HuntingForagingEngine.FindHeroWithFieldVerb(session.State, session.Db, def.RequiredVerbIds[i]) is null)
+                    {
+                        missingVerbs.Add(def.RequiredVerbIds[i]);
+                    }
+                }
+
+                if (missingVerbs.Count > 0)
+                {
+                    string hint = BuildWarmMissingCompanionHint(obstacleId, missingVerbs);
+                    session.ShowToast(hint);
+                    SpawnFloatingWorldPopup(
+                        node.GlobalPosition + new Vector3(0.0f, 2.0f, 0.0f),
+                        "Needs an ally's skill...",
+                        UiThemeFactory.AntiqueGoldBright);
+                    return;
+                }
+            }
+
             session.ShowToast(res.Error ?? $"Cannot clear {obstacleId}.");
             return;
         }
@@ -617,6 +687,7 @@ public abstract partial class ZoneBase3D : Node3D
             UiThemeFactory.AntiqueGoldBright);
 
         RefreshWorldState();
+        session.EvaluateAndTriggerStoryBeats(StoryBeatTriggerType.OnObstacleCleared, obstacleId);
     }
 
     protected void ResolveForageInteraction(string forageId, InteractableNode3D node)
@@ -631,6 +702,20 @@ public abstract partial class ZoneBase3D : Node3D
         if (!res.Success)
         {
             ProceduralAudioEngine.Instance?.PlayUiCancel();
+            if (!session.State.WorldSlice.LootedForageNodeIds.Contains(forageId) &&
+                session.Db.ForageNodes.TryGetValue(forageId, out ForageNodeDefinition? forageDef) &&
+                !string.IsNullOrWhiteSpace(forageDef.RequiredVerbId) &&
+                HuntingForagingEngine.FindHeroWithFieldVerb(session.State, session.Db, forageDef.RequiredVerbId) is null)
+            {
+                string hint = BuildWarmMissingCompanionHint(forageId, [forageDef.RequiredVerbId]);
+                session.ShowToast(hint);
+                SpawnFloatingWorldPopup(
+                    node.GlobalPosition + new Vector3(0.0f, 1.8f, 0.0f),
+                    "Needs an ally's skill...",
+                    UiThemeFactory.AntiqueGoldBright);
+                return;
+            }
+
             session.ShowToast(res.Error ?? "Already gathered (refreshes at Camp or zone re-entry).");
             return;
         }
@@ -686,6 +771,7 @@ public abstract partial class ZoneBase3D : Node3D
             UiThemeFactory.DraconicAzure);
 
         RefreshWorldState();
+        session.EvaluateAndTriggerStoryBeats(StoryBeatTriggerType.OnShrineLooted, shrineId);
     }
 
     protected void InteractWithMentor(string mentorId)
@@ -693,6 +779,13 @@ public abstract partial class ZoneBase3D : Node3D
         GameSession? session = GameSession.Instance;
         if (session is null || !session.IsInitialized)
         {
+            return;
+        }
+
+        if (!session.HasFeature(CanonicalFeatureFlags.MentorsCodex))
+        {
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            session.ShowToast(BuildEarlyMentorGreeting(mentorId));
             return;
         }
 
@@ -710,6 +803,104 @@ public abstract partial class ZoneBase3D : Node3D
         }
 
         session.RequestOverlay("codex_mentor", mentorId);
+    }
+
+    protected static string BuildEarlyMentorGreeting(string mentorId) => mentorId switch
+    {
+        "mentor_osric" => "Old Osric Fin: \"Easy there, lad — the river fish are biting and I'm still sketching field notes. Gather a fuller crew on the trail and swing back for apprenticeship!\"",
+        "mentor_vess" => "Vessira the Coiled: \"Studying the Reliquary spirals already? Rally a proper warband along the western road first, then return when you're ready for real drills.\"",
+        "mentor_halda" => "Halda Stone-Beam: \"Hearthward's stonework comes first, Dragon-Kin! Meet Brenna on the western road and I'll gladly take your band as apprentices.\"",
+        _ => "Kael: \"They look like a seasoned mentor — let's gather more companions along the valley trail before asking to apprentice.\""
+    };
+
+    protected bool PartyHasAllVerbs(IReadOnlyList<string> verbIds)
+    {
+        GameSession? session = GameSession.Instance;
+        if (session is null || !session.IsInitialized)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < verbIds.Count; i++)
+        {
+            if (HuntingForagingEngine.FindHeroWithFieldVerb(session.State, session.Db, verbIds[i]) is null)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    protected string BuildObstaclePromptHint(FieldObstacleDefinition? def)
+    {
+        if (def is null || def.RequiredVerbIds.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return PartyHasAllVerbs(def.RequiredVerbIds)
+            ? FormatVerbHintForVerbs(def.RequiredVerbIds)
+            : "Inspect — Needs an ally's field skill";
+    }
+
+    protected string BuildForagePromptHint(ForageNodeDefinition? def)
+    {
+        if (def is null || string.IsNullOrWhiteSpace(def.RequiredVerbId))
+        {
+            return string.Empty;
+        }
+
+        string[] verbs = [def.RequiredVerbId];
+        return PartyHasAllVerbs(verbs)
+            ? FormatVerbHintForVerbs(verbs)
+            : "Inspect — Needs an ally's field skill";
+    }
+
+    protected static string BuildWarmMissingCompanionHint(string targetId, IReadOnlyList<string> missingVerbIds)
+    {
+        switch (targetId)
+        {
+            case "obs_valley_locked_cache":
+                return "Kael: \"That weathered lock needs quick paws and a sharp pick — Torin's just up the ridge with his Pick Lock.\"";
+            case "obs_valley_cliff_chasm":
+                return "Kael: \"Too wide to leap alone. Someone who rides the wind with Updraft Glide could carry us across this chasm.\"";
+            case "obs_valley_cracked_boulder":
+                return "Kael: \"Collapsed limestone — my saber won't budge it. We'll need Brenna's Heavy Push from the western road.\"";
+            case "obs_valley_distant_winch":
+                return "Kael: \"The brass drawbridge latch is clean across the river. A sharpshooter with a carbine and Trick Shot could ping it from here.\"";
+            case "obs_valley_sunken_pool":
+                return "Kael: \"Something glints deep beneath the cascade... we'll need Nyssa's Aquatic Dive to reach the basin floor.\"";
+            case "obs_ruins_conduit_relay":
+                return "Kael: \"The high prism relay is out of saber reach — Juno's carbine Trick Shot could trigger it from here.\"";
+            case "obs_ruins_flooded_sluice":
+                if (missingVerbIds.Count >= 2)
+                {
+                    return "Kael: \"This flooded bulkhead needs Nyssa's Aquatic Dive to vent the submerged valve and Brenna's Heavy Push to force the steel.\"";
+                }
+
+                break;
+            case "forage_sun_hare":
+                return "Kael: \"Too quick on foot! Juno's Trick Shot with her carbine could tag that darting Sun-Hare cleanly.\"";
+            case "forage_truffle_patch":
+                return "Kael: \"Ember-pepper roots are buried beneath the moss — Torin's Track Scent would sniff them right out.\"";
+            case "forage_orchard_tree":
+                return "Kael: \"Those ripe orchard berries are way up in the branches — Brenna's Heavy Push could shake them loose.\"";
+            case "forage_dew_spring":
+                return "Kael: \"Fresh sunleaf fronds grow beneath the waterline — Nyssa's Aquatic Dive could harvest them cleanly.\"";
+        }
+
+        string firstVerb = missingVerbIds.Count > 0 ? missingVerbIds[0] : string.Empty;
+        return firstVerb switch
+        {
+            "verb_blade_slash" => "Kael: \"I can carve straight through this with my Dracokith Saber — Blade Slash will clear the way.\"",
+            "verb_pick_lock" => "Kael: \"Tricky tracks and a stubborn latch — Torin's Pick Lock and Track Scent would make short work of this.\"",
+            "verb_updraft_glide" => "Kael: \"The updrafts here are fierce. Lyra's Updraft Glide could carry us right across.\"",
+            "verb_heavy_push" => "Kael: \"Way too heavy to budge alone. Brenna's Heavy Push could move or smash right through this.\"",
+            "verb_trick_shot" => "Kael: \"Just out of reach! Juno's Copper-Coil Carbine and Trick Shot could tag that mark cleanly.\"",
+            "verb_aquatic_dive" => "Kael: \"Something shimmers beneath the waterline — Nyssa's Aquatic Dive could reach what's hidden below.\"",
+            _ => "Kael: \"I can't handle this alone yet — one of our future companions will have the right field skill for it.\""
+        };
     }
 
     protected string FormatVerbHintForVerbs(IReadOnlyList<string> verbIds)
@@ -833,13 +1024,37 @@ public abstract partial class ZoneBase3D : Node3D
         string packId,
         Vector3 homePosition,
         Vector3[]? patrolOffsets = null,
-        string? requiredObstacleId = null)
+        string? requiredObstacleId = null,
+        string? despawnWhenBeatCompletedId = null,
+        bool storyCampaignOnly = false,
+        float? aggroRadiusOverride = null)
     {
         var enemy = new RoamingEnemy3D();
         EnemiesRoot.AddChild(enemy);
-        enemy.Configure(packId, homePosition, patrolOffsets, requiredObstacleId);
+        enemy.Configure(
+            packId,
+            homePosition,
+            patrolOffsets,
+            requiredObstacleId,
+            despawnWhenBeatCompletedId,
+            storyCampaignOnly,
+            aggroRadiusOverride);
         _roamingEnemies.Add(enemy);
         return enemy;
+    }
+
+    protected StoryTriggerArea3D AddStoryTrigger(
+        string beatId,
+        StoryBeatTriggerType triggerType,
+        string triggerTargetId,
+        Vector3 position,
+        float triggerRadius = 2.4f)
+    {
+        var trigger = new StoryTriggerArea3D();
+        StoryTriggersRoot.AddChild(trigger);
+        trigger.Configure(beatId, triggerType, triggerTargetId, position, triggerRadius);
+        _storyTriggers.Add(trigger);
+        return trigger;
     }
 
     protected InteractableNode3D AddInteractable(

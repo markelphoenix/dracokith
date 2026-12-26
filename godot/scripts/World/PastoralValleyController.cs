@@ -14,13 +14,43 @@ namespace Dracokith.World;
 /// </summary>
 public partial class PastoralValleyController : ZoneBase3D
 {
+    private static readonly Vector3 CampHearthPos = new(12.0f, 0.0f, 8.0f);
+
+    private static readonly Dictionary<string, Vector3> CampSeatOffsets = new(StringComparer.Ordinal)
+    {
+        ["hero_kael"] = new Vector3(-1.8f, 0.0f, -1.6f),
+        ["hero_lyra"] = new Vector3(-0.6f, 0.0f, -2.0f),
+        ["hero_torin"] = new Vector3(0.8f, 0.0f, -2.0f),
+        ["hero_brenna"] = new Vector3(2.1f, 0.0f, -1.2f),
+        ["hero_juno"] = new Vector3(-2.1f, 0.0f, 0.8f),
+        ["hero_nyssa"] = new Vector3(2.1f, 0.0f, 0.9f)
+    };
+
     private readonly Dictionary<string, InteractableNode3D> _obstacleNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, InteractableNode3D> _forageNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Node3D> _obstacleBlockers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Node3D> _obstacleClearedVisuals = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MeshInstance3D> _campCompanionBillboards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (InteractableNode3D Node, string HeroId, string BeatId, string EarlyGreeting)> _recruitNpcNodes = new(StringComparer.Ordinal);
+
+    private Node3D _campCompanionsRoot = null!;
     private InteractableNode3D? _shrineNode;
+    private InteractableNode3D? _havenGateNode;
+    private InteractableNode3D? _ruinsGateNode;
+    private InteractableNode3D? _osricMentorNode;
+    private InteractableNode3D? _vessMentorNode;
     private OmniLight3D? _campfireLight;
     private float _fireFlickerTime;
+
+    public int VisibleCampfireCompanionCount =>
+        _campCompanionBillboards.Values.Count(v => GodotObject.IsInstanceValid(v) && v.Visible);
+
+    public IReadOnlyList<string> VisibleCampfireHeroIds =>
+        _campCompanionBillboards
+            .Where(kv => GodotObject.IsInstanceValid(kv.Value) && kv.Value.Visible)
+            .Select(kv => kv.Key)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
 
     public override string ZoneId => MicroContinentEngine.ValleyZoneId;
 
@@ -64,6 +94,7 @@ public partial class PastoralValleyController : ZoneBase3D
         BuildHiddenShrineTerrace();
         BuildSixValleyObstacles();
         BuildGatesAndMentors();
+        BuildCompanionRecruitNpcs();
         BuildValleyRoamingPacks();
     }
 
@@ -77,9 +108,17 @@ public partial class PastoralValleyController : ZoneBase3D
 
         WorldSliceState slice = session.State.WorldSlice;
 
+        SyncCampfireCompanionBillboards();
+        RefreshCompanionRecruitNpcs(session);
+
         foreach (var (obsId, node) in _obstacleNodes)
         {
             bool cleared = slice.ClearedObstacleIds.Contains(obsId);
+            if (!cleared && session.Db.FieldObstacles.TryGetValue(obsId, out FieldObstacleDefinition? obsDef))
+            {
+                node.UpdatePromptText(heroVerbHint: BuildObstaclePromptHint(obsDef));
+            }
+
             node.SetResolvedState(cleared, resolvedActionLabel: "Cleared", keepInteractable: false);
 
             if (_obstacleBlockers.TryGetValue(obsId, out Node3D? blocker) && GodotObject.IsInstanceValid(blocker))
@@ -96,6 +135,11 @@ public partial class PastoralValleyController : ZoneBase3D
         foreach (var (forageId, node) in _forageNodes)
         {
             bool looted = slice.LootedForageNodeIds.Contains(forageId);
+            if (!looted && session.Db.ForageNodes.TryGetValue(forageId, out ForageNodeDefinition? forageDef))
+            {
+                node.UpdatePromptText(heroVerbHint: BuildForagePromptHint(forageDef));
+            }
+
             node.SetResolvedState(looted, resolvedActionLabel: "Gathered", keepInteractable: false);
         }
 
@@ -104,8 +148,45 @@ public partial class PastoralValleyController : ZoneBase3D
             bool looted = slice.LootedShrineIds.Contains("shrine_stone_bastion");
             _shrineNode.SetResolvedState(
                 looted,
-                resolvedActionLabel: looted ? "Inspect Awakened Monolith" : "Awaken Aspect Shrine",
+                resolvedActionLabel: "Inspect Awakened Monolith",
                 keepInteractable: true);
+        }
+
+        if (_havenGateNode is not null && GodotObject.IsInstanceValid(_havenGateNode))
+        {
+            bool havenOpen = session.IsZoneAccessible(MicroContinentEngine.HavenZoneId);
+            _havenGateNode.UpdatePromptText(
+                actionLabel: havenOpen ? "Travel to Hearthward Haven" : "Inspect Frontier Road",
+                heroVerbHint: havenOpen
+                    ? "Register 2 • 4 Plots • Practice Golem • Respec"
+                    : "Locked — Meet Brenna Korr on the western road first");
+        }
+
+        if (_ruinsGateNode is not null && GodotObject.IsInstanceValid(_ruinsGateNode))
+        {
+            bool ruinsOpen = session.IsZoneAccessible(MicroContinentEngine.RuinsZoneId);
+            _ruinsGateNode.UpdatePromptText(
+                actionLabel: ruinsOpen ? "Enter Ancient Ruins" : "Inspect Sealed Archway",
+                heroVerbHint: ruinsOpen
+                    ? "Register 3 • 3 Puzzles • 3 Contrasting Bosses"
+                    : "Locked — Meet Nyssa Orin at the Whispering Pool first");
+        }
+
+        bool hasMentors = session.HasFeature(CanonicalFeatureFlags.MentorsCodex);
+        if (_osricMentorNode is not null && GodotObject.IsInstanceValid(_osricMentorNode))
+        {
+            _osricMentorNode.UpdatePromptText(
+                displayTitle: hasMentors ? "Old Osric Fin (Mentor)" : "Old Osric Fin",
+                actionLabel: hasMentors ? "Speak with Mentor" : "Greet",
+                heroVerbHint: hasMentors ? "Field Naturalist • Creed: Field Scholar" : "Field Naturalist by Alder Bend Pier");
+        }
+
+        if (_vessMentorNode is not null && GodotObject.IsInstanceValid(_vessMentorNode))
+        {
+            _vessMentorNode.UpdatePromptText(
+                displayTitle: hasMentors ? "Vessira the Coiled (Mentor)" : "Vessira the Coiled",
+                actionLabel: hasMentors ? "Speak with Mentor" : "Greet",
+                heroVerbHint: hasMentors ? "Combo Tactician • Creed: Chain Conductor" : "Strategist by the Reliquary Threshold");
         }
     }
 
@@ -225,7 +306,7 @@ public partial class PastoralValleyController : ZoneBase3D
 
     private void BuildDiegeticCampfireSanctuary()
     {
-        Vector3 campPos = new(12.0f, 0.0f, 8.0f);
+        Vector3 campPos = CampHearthPos;
 
         // Warm stone hearth terrace
         CreateDecorativeSlab(GeometryRoot, "CampHearthTerrace", campPos + new Vector3(0.0f, 0.04f, 0.0f), new Vector3(8.5f, 0.08f, 7.5f), new Color("#8E8371"));
@@ -249,37 +330,29 @@ public partial class PastoralValleyController : ZoneBase3D
             accentColor: new Color("#FF9A3C"),
             onInteract: _ =>
             {
+                GameSession? session = GameSession.Instance;
+                if (session is not { IsInitialized: true })
+                {
+                    return;
+                }
+
+                if (!session.HasFeature(CanonicalFeatureFlags.CampfireLoops))
+                {
+                    ProceduralAudioEngine.Instance?.PlayUiCancel();
+                    session.ShowToast("Alderbrook Sanctuary Hearth opens once Lyra joins your party nearby!");
+                    return;
+                }
+
                 ProceduralAudioEngine.Instance?.PlayUiConfirm();
-                GameSession.Instance?.RequestOverlay("campfire", "camp_alder_hearth");
+                session.RequestOverlay("campfire", "camp_alder_hearth");
             },
-            heroVerbHint: "Cooking • Grounding • Vignettes • Fast-Beacon",
+            heroVerbHint: "Rest • Party Formation • Bonds • Cooking",
             radius: 3.6f);
 
-        // Visibly surround the campfire with mini-billboards of all 6 found-family companions!
-        (string HeroId, Vector3 Offset)[] campers =
-        [
-            ("hero_kael", new Vector3(-1.8f, 0.0f, -1.6f)),
-            ("hero_lyra", new Vector3(-0.6f, 0.0f, -2.0f)),
-            ("hero_torin", new Vector3(0.8f, 0.0f, -2.0f)),
-            ("hero_brenna", new Vector3(2.1f, 0.0f, -1.2f)),
-            ("hero_juno", new Vector3(-2.1f, 0.0f, 0.8f)),
-            ("hero_nyssa", new Vector3(2.1f, 0.0f, 0.9f))
-        ];
-
-        for (int i = 0; i < campers.Length; i++)
-        {
-            Texture2D tex = ProceduralSpriteFactory.GetHeroSprite(campers[i].HeroId);
-            ShaderMaterial mat = ProceduralSpriteFactory.CreateBillboardMaterial(tex, new Color("#FFA64D"), 0.10f);
-            var mini = new MeshInstance3D
-            {
-                Name = $"CampCompanion_{campers[i].HeroId}",
-                Mesh = new QuadMesh { Size = new Vector2(0.86f, 1.28f) },
-                MaterialOverride = mat,
-                Position = campPos + campers[i].Offset + new Vector3(0.0f, 0.68f, 0.0f),
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
-            };
-            GeometryRoot.AddChild(mini);
-        }
+        // Dynamic container for currently recruited companions seated around the hearth (1..6)
+        _campCompanionsRoot = new Node3D { Name = "CampCompanions" };
+        GeometryRoot.AddChild(_campCompanionsRoot);
+        SyncCampfireCompanionBillboards();
     }
 
     private void BuildForagingGrove()
@@ -318,7 +391,7 @@ public partial class PastoralValleyController : ZoneBase3D
                 ? f
                 : null;
             string title = def?.Name ?? forageId;
-            string verbHint = def is not null ? FormatVerbHintForVerbs([def.RequiredVerbId]) : string.Empty;
+            string verbHint = BuildForagePromptHint(def);
 
             InteractableNode3D node = AddInteractable(
                 id: forageId,
@@ -354,8 +427,21 @@ public partial class PastoralValleyController : ZoneBase3D
             accentColor: new Color("#4AC4F2"),
             onInteract: _ =>
             {
+                GameSession? session = GameSession.Instance;
+                if (session is not { IsInitialized: true })
+                {
+                    return;
+                }
+
+                if (!session.HasFeature(CanonicalFeatureFlags.CozyLoops))
+                {
+                    ProceduralAudioEngine.Instance?.PlayUiCancel();
+                    session.ShowToast("Old Osric and Juno can help rig Alder Bend Pier once Juno joins your party by the drawbridge!");
+                    return;
+                }
+
                 ProceduralAudioEngine.Instance?.PlayFishingCast();
-                GameSession.Instance?.RequestOverlay("fishing", "fish_hole_alder_bend");
+                session.RequestOverlay("fishing", "fish_hole_alder_bend");
             },
             heroVerbHint: "Rhythm Fishing • 6 Species • Depth Strata",
             radius: 3.4f);
@@ -372,14 +458,27 @@ public partial class PastoralValleyController : ZoneBase3D
             accentColor: new Color("#4AD6BD"),
             onInteract: _ =>
             {
+                GameSession? session = GameSession.Instance;
+                if (session is not { IsInitialized: true })
+                {
+                    return;
+                }
+
+                if (!session.HasFeature(CanonicalFeatureFlags.CozyLoops))
+                {
+                    ProceduralAudioEngine.Instance?.PlayUiCancel();
+                    session.ShowToast("Old Osric and Juno can help rig Alder Bend Pier once Juno joins your party by the drawbridge!");
+                    return;
+                }
+
                 ProceduralAudioEngine.Instance?.PlayUiConfirm();
-                GameSession.Instance?.RequestOverlay("barter", "npc_kipp_barter");
+                session.RequestOverlay("barter", "npc_kipp_barter");
             },
             heroVerbHint: "Trade Caught Fish • 6-Box Stamp Card",
             radius: 3.2f);
 
         // World Mentor: Old Osric Fin ("mentor_osric")
-        AddInteractable(
+        _osricMentorNode = AddInteractable(
             id: "mentor_osric",
             kind: InteractableKind.MentorNpc,
             position: new Vector3(38.2f, 0.0f, -12.0f),
@@ -524,7 +623,7 @@ public partial class PastoralValleyController : ZoneBase3D
             ? o
             : null;
         string title = def?.Name ?? obstacleId;
-        string verbHint = def is not null ? FormatVerbHintForVerbs(def.RequiredVerbIds) : string.Empty;
+        string verbHint = BuildObstaclePromptHint(def);
 
         InteractableNode3D node = AddInteractable(
             id: obstacleId,
@@ -570,7 +669,7 @@ public partial class PastoralValleyController : ZoneBase3D
                 ProceduralAudioEngine.Instance?.PlayUiConfirm();
                 GameSession.Instance?.RequestOverlay("world_map", ZoneId);
             },
-            heroVerbHint: "Fast-Travel • Slice Checklist",
+            heroVerbHint: "Fast-Travel • Adventure Chronicle",
             radius: 3.1f,
             showBillboard: false);
 
@@ -579,7 +678,7 @@ public partial class PastoralValleyController : ZoneBase3D
         CreateSolidBox(GeometryRoot, "HavenGatePillarS", new Vector3(-33.5f, 1.9f, 0.6f), new Vector3(0.85f, 3.8f, 0.85f), new Color("#8A5B34"));
         CreateDitherCutoutWall(GeometryRoot, "HavenGateLintel", new Vector3(-33.5f, 3.8f, -2.0f), new Vector3(0.95f, 0.9f, 6.4f), new Color("#A67244"), cutoutRadius: 3.0f, withCollision: false);
 
-        AddInteractable(
+        _havenGateNode = AddInteractable(
             id: "gate_valley_to_haven",
             kind: InteractableKind.ZoneGate,
             position: new Vector3(-32.2f, 0.0f, -2.0f),
@@ -589,8 +688,21 @@ public partial class PastoralValleyController : ZoneBase3D
             accentColor: new Color("#F2C94C"),
             onInteract: _ =>
             {
+                GameSession? session = GameSession.Instance;
+                if (session is not { IsInitialized: true })
+                {
+                    return;
+                }
+
+                if (!session.IsZoneAccessible(MicroContinentEngine.HavenZoneId))
+                {
+                    ProceduralAudioEngine.Instance?.PlayUiCancel();
+                    session.ShowToast("The road to Hearthward Haven opens once Brenna Korr joins your party nearby!");
+                    return;
+                }
+
                 ProceduralAudioEngine.Instance?.PlayUiConfirm();
-                GameSession.Instance?.TravelToZone(MicroContinentEngine.HavenZoneId, viaFastTravelMap: false, spawnPoint: "from_valley");
+                session.TravelToZone(MicroContinentEngine.HavenZoneId, viaFastTravelMap: false, spawnPoint: "from_valley");
             },
             heroVerbHint: "Register 2 • 4 Plots • Practice Golem • Respec",
             radius: 3.6f,
@@ -603,7 +715,7 @@ public partial class PastoralValleyController : ZoneBase3D
         CreateDecorativeSlab(GeometryRoot, "RuinsPortalGlow", new Vector3(50.4f, 2.2f, -2.0f), new Vector3(0.25f, 4.0f, 4.4f), new Color("#2AD8D8"), emission: new Color("#38F0E8"), emissionEnergy: 1.4f);
         CreateWarmLight(GeometryRoot, "RuinsArchLight", new Vector3(48.8f, 2.4f, -2.0f), new Color("#38E8E0"), energy: 2.0f, range: 9.0f);
 
-        AddInteractable(
+        _ruinsGateNode = AddInteractable(
             id: "gate_valley_to_ruins",
             kind: InteractableKind.ZoneGate,
             position: new Vector3(48.2f, 0.0f, -2.0f),
@@ -613,15 +725,28 @@ public partial class PastoralValleyController : ZoneBase3D
             accentColor: UiThemeFactory.DraconicAzure,
             onInteract: _ =>
             {
+                GameSession? session = GameSession.Instance;
+                if (session is not { IsInitialized: true })
+                {
+                    return;
+                }
+
+                if (!session.IsZoneAccessible(MicroContinentEngine.RuinsZoneId))
+                {
+                    ProceduralAudioEngine.Instance?.PlayUiCancel();
+                    session.ShowToast("The Sunken Reliquary threshold stays sealed until Nyssa Orin joins you by the Whispering Waterfall Pool!");
+                    return;
+                }
+
                 ProceduralAudioEngine.Instance?.PlayUiConfirm();
-                GameSession.Instance?.TravelToZone(MicroContinentEngine.RuinsZoneId, viaFastTravelMap: false, spawnPoint: "from_valley");
+                session.TravelToZone(MicroContinentEngine.RuinsZoneId, viaFastTravelMap: false, spawnPoint: "from_valley");
             },
             heroVerbHint: "Register 3 • 3 Puzzles • 3 Contrasting Bosses",
             radius: 3.6f,
             showBillboard: false);
 
         // World Mentor: Vessira the Coiled ("mentor_vess") studying the Reliquary threshold!
-        AddInteractable(
+        _vessMentorNode = AddInteractable(
             id: "mentor_vess",
             kind: InteractableKind.MentorNpc,
             position: new Vector3(44.2f, 0.0f, 2.2f),
@@ -634,8 +759,241 @@ public partial class PastoralValleyController : ZoneBase3D
             radius: 3.2f);
     }
 
+    private void BuildCompanionRecruitNpcs()
+    {
+        (string NpcId, string HeroId, string BeatId, Vector3 Pos, float InteractRadius, float TriggerRadius, Color Accent, string EarlyGreeting)[] specs =
+        [
+            (
+                "npc_recruit_torin",
+                "hero_torin",
+                "beat_01_recruit_torin",
+                new Vector3(20.5f, 0.0f, -1.2f),
+                3.2f,
+                2.2f,
+                new Color("#F0B45B"),
+                "Torin: \"Hang tight, Kael — let's clear that scout boar on the ridge first!\""
+            ),
+            (
+                "npc_recruit_lyra",
+                "hero_lyra",
+                "beat_02_recruit_lyra_loom",
+                new Vector3(8.5f, 0.0f, 5.2f),
+                3.0f,
+                2.4f,
+                new Color("#F2C94C"),
+                "Lyra: \"The winds by the hearth are stirring... find Torin along Alderbrook Ridge first!\""
+            ),
+            (
+                "npc_recruit_brenna",
+                "hero_brenna",
+                "beat_03_recruit_brenna_reserve",
+                new Vector3(-26.0f, 0.0f, -2.0f),
+                3.2f,
+                2.6f,
+                new Color("#D4A76A"),
+                "Brenna: \"I'm holding the western road to Haven. Catch up with Lyra by the hearth first, then swing back!\""
+            ),
+            (
+                "npc_recruit_juno",
+                "hero_juno",
+                "beat_04_recruit_juno",
+                new Vector3(17.2f, 0.0f, -6.5f),
+                3.0f,
+                2.4f,
+                new Color("#FF9E3D"),
+                "Juno: \"Eyeing the drawbridge winch! Bring Brenna along from the western road and I'll drop the line for you.\""
+            ),
+            (
+                "npc_recruit_nyssa",
+                "hero_nyssa",
+                "beat_05_recruit_nyssa_bond",
+                new Vector3(14.5f, 0.0f, -20.5f),
+                3.0f,
+                2.4f,
+                new Color("#9B6BFF"),
+                "Nyssa: \"The waterfall pool hums with Reliquary resonance... gather Juno by the drawbridge before we unseal it.\""
+            )
+        ];
+
+        GameSession? session = GameSession.Instance;
+        for (int i = 0; i < specs.Length; i++)
+        {
+            var spec = specs[i];
+            string heroName = session is { IsInitialized: true } && session.Db.Heroes.TryGetValue(spec.HeroId, out HeroDefinition? def)
+                ? def.Name
+                : spec.HeroId;
+
+            InteractableNode3D npcNode = AddInteractable(
+                id: spec.NpcId,
+                kind: InteractableKind.CompanionRecruitNpc,
+                position: spec.Pos,
+                displayTitle: heroName,
+                actionLabel: "Greet",
+                spriteKey: spec.HeroId,
+                accentColor: spec.Accent,
+                onInteract: _ => HandleRecruitNpcInteraction(spec.NpcId, spec.EarlyGreeting),
+                heroVerbHint: "Traveler on the trail",
+                radius: spec.InteractRadius);
+
+            AddStoryTrigger(
+                beatId: spec.BeatId,
+                triggerType: StoryBeatTriggerType.OnInteractLandmark,
+                triggerTargetId: spec.NpcId,
+                position: spec.Pos,
+                triggerRadius: spec.TriggerRadius);
+
+            _recruitNpcNodes[spec.NpcId] = (npcNode, spec.HeroId, spec.BeatId, spec.EarlyGreeting);
+        }
+    }
+
+    private void HandleRecruitNpcInteraction(string npcId, string earlyGreeting)
+    {
+        GameSession? session = GameSession.Instance;
+        if (session is not { IsInitialized: true })
+        {
+            return;
+        }
+
+        IReadOnlyList<StoryBeatDefinition> pending = session.EvaluateAndTriggerStoryBeats(
+            StoryBeatTriggerType.OnInteractLandmark,
+            npcId);
+        if (pending.Count > 0)
+        {
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            return;
+        }
+
+        ProceduralAudioEngine.Instance?.PlayUiMove();
+        session.ShowToast(earlyGreeting);
+    }
+
+    private void RefreshCompanionRecruitNpcs(GameSession session)
+    {
+        GameState state = session.State;
+        foreach (var (_, entry) in _recruitNpcNodes)
+        {
+            if (!GodotObject.IsInstanceValid(entry.Node))
+            {
+                continue;
+            }
+
+            bool hidden = state.Progression.StartMode == GameStartMode.VerticalSliceSandbox ||
+                          state.Party.HasHero(entry.HeroId) ||
+                          state.Progression.IsBeatCompleted(entry.BeatId);
+
+            entry.Node.Visible = !hidden;
+            entry.Node.IsEnabled = !hidden;
+            if (hidden)
+            {
+                entry.Node.SetHighlighted(false);
+                continue;
+            }
+
+            string heroName = session.Db.Heroes.TryGetValue(entry.HeroId, out HeroDefinition? def)
+                ? def.Name
+                : entry.HeroId;
+
+            bool prereqsMet = true;
+            if (session.Db.StoryBeats.TryGetValue(entry.BeatId, out StoryBeatDefinition? beat))
+            {
+                for (int i = 0; i < beat.PrerequisiteBeatIds.Count; i++)
+                {
+                    if (!state.Progression.IsBeatCompleted(beat.PrerequisiteBeatIds[i]))
+                    {
+                        prereqsMet = false;
+                        break;
+                    }
+                }
+            }
+
+            if (prereqsMet)
+            {
+                entry.Node.UpdatePromptText(
+                    displayTitle: $"! {heroName}",
+                    actionLabel: "Story Event — Speak",
+                    heroVerbHint: "Recruit Companion");
+            }
+            else
+            {
+                entry.Node.UpdatePromptText(
+                    displayTitle: heroName,
+                    actionLabel: "Greet",
+                    heroVerbHint: "Traveler on the trail");
+            }
+        }
+    }
+
+    private void SyncCampfireCompanionBillboards()
+    {
+        GameSession? session = GameSession.Instance;
+        if (session is not { IsInitialized: true } || _campCompanionsRoot is null || !GodotObject.IsInstanceValid(_campCompanionsRoot))
+        {
+            return;
+        }
+
+        var recruitedIds = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < session.State.Party.Heroes.Count; i++)
+        {
+            recruitedIds.Add(session.State.Party.Heroes[i].HeroId);
+        }
+
+        // Remove & free billboards for heroes not currently recruited (e.g. rewind or snapshot restore).
+        List<string> toRemove = _campCompanionBillboards.Keys
+            .Where(heroId => !recruitedIds.Contains(heroId))
+            .ToList();
+        for (int i = 0; i < toRemove.Count; i++)
+        {
+            string heroId = toRemove[i];
+            if (_campCompanionBillboards.TryGetValue(heroId, out MeshInstance3D? node) && GodotObject.IsInstanceValid(node))
+            {
+                node.GetParent()?.RemoveChild(node);
+                node.QueueFree();
+            }
+
+            _campCompanionBillboards.Remove(heroId);
+        }
+
+        // Spawn missing billboards strictly for currently recruited heroes (zero duplicates).
+        for (int i = 0; i < session.State.Party.Heroes.Count; i++)
+        {
+            string heroId = session.State.Party.Heroes[i].HeroId;
+            if (_campCompanionBillboards.TryGetValue(heroId, out MeshInstance3D? existing) &&
+                GodotObject.IsInstanceValid(existing))
+            {
+                existing.Visible = true;
+                continue;
+            }
+
+            Vector3 seatOffset = CampSeatOffsets.TryGetValue(heroId, out Vector3 knownOffset)
+                ? knownOffset
+                : new Vector3(-2.0f + (i * 0.8f), 0.0f, -1.8f);
+
+            Texture2D tex = ProceduralSpriteFactory.GetHeroSprite(heroId);
+            ShaderMaterial mat = ProceduralSpriteFactory.CreateBillboardMaterial(tex, new Color("#FFA64D"), 0.10f);
+            var mini = new MeshInstance3D
+            {
+                Name = $"CampCompanion_{heroId}",
+                Mesh = new QuadMesh { Size = new Vector2(0.86f, 1.28f) },
+                MaterialOverride = mat,
+                Position = CampHearthPos + seatOffset + new Vector3(0.0f, 0.68f, 0.0f),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            };
+            _campCompanionsRoot.AddChild(mini);
+            _campCompanionBillboards[heroId] = mini;
+        }
+    }
+
     private void BuildValleyRoamingPacks()
     {
+        // 0. Stage-0 Solo Kael Intro Scout Pack along Alderbrook Ridge (despawns after Beat 1 or in Sandbox)
+        AddRoamingPack(
+            packId: "pack_valley_scout",
+            homePosition: new Vector3(15.5f, 0.0f, -2.0f),
+            patrolOffsets: [Vector3.Zero],
+            despawnWhenBeatCompletedId: "beat_01_recruit_torin",
+            storyCampaignOnly: true,
+            aggroRadiusOverride: 4.5f);
+
         // 1. Lv 2 Meadow Slimes (Instant Field-Clear showcase right near starting road!)
         AddRoamingPack(
             packId: "pack_valley_weak",

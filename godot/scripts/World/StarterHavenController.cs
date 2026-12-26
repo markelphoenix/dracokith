@@ -17,6 +17,7 @@ public partial class StarterHavenController : ZoneBase3D
     private readonly Dictionary<string, Node3D> _plotTier2Visuals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, InteractableNode3D> _plotNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, InteractableNode3D> _residentNodes = new(StringComparer.Ordinal);
+    private InteractableNode3D? _haldaMentorNode;
     private readonly Dictionary<string, Vector3> _plotPositions = new(StringComparer.Ordinal)
     {
         ["plot_forge"] = new Vector3(-14.0f, 0.0f, -6.0f),
@@ -114,6 +115,15 @@ public partial class StarterHavenController : ZoneBase3D
                 ProceduralAudioEngine.Instance?.PlayUiConfirm();
                 GameSession.Instance?.RequestOverlay("haven", assignedPlot);
             };
+        }
+
+        bool hasMentors = session.HasFeature(CanonicalFeatureFlags.MentorsCodex);
+        if (_haldaMentorNode is not null && GodotObject.IsInstanceValid(_haldaMentorNode))
+        {
+            _haldaMentorNode.UpdatePromptText(
+                displayTitle: hasMentors ? "Halda Stone-Beam (Mentor)" : "Halda Stone-Beam",
+                actionLabel: hasMentors ? "Speak with Mentor" : "Greet",
+                heroVerbHint: hasMentors ? "Haven Architect • Creed: Sure-Eye Forge" : "Haven Architect");
         }
     }
 
@@ -350,7 +360,7 @@ public partial class StarterHavenController : ZoneBase3D
     private void BuildMentorInnAndGates()
     {
         // Mentor Halda Stone-Beam ("mentor_halda") overlooking Haven Square
-        AddInteractable(
+        _haldaMentorNode = AddInteractable(
             id: "mentor_halda",
             kind: InteractableKind.MentorNpc,
             position: new Vector3(-5.2f, 0.0f, -1.2f),
@@ -427,7 +437,7 @@ public partial class StarterHavenController : ZoneBase3D
                 ProceduralAudioEngine.Instance?.PlayUiConfirm();
                 GameSession.Instance?.RequestOverlay("world_map", ZoneId);
             },
-            heroVerbHint: "Fast-Travel • Slice Completion Checklist",
+            heroVerbHint: "Fast-Travel • Adventure Chronicle",
             radius: 3.3f,
             showBillboard: false);
 

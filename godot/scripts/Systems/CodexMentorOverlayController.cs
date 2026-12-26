@@ -27,6 +27,11 @@ public partial class CodexMentorOverlayController : OverlayBase
     private HBoxContainer _heroStrip = null!;
     private string _selectedHeroId = "hero_kael";
     private TabContainer _tabs = null!;
+    private int _codexTabIndex;
+    private int _mentorsTabIndex;
+    private int _partyGearTabIndex;
+    private int _formationTabIndex;
+    private int _bondsTabIndex;
 
     // Tab 0: Open Party Skill Codex & Bestiary
     private Label _codexSlotHeader = null!;
@@ -38,12 +43,13 @@ public partial class CodexMentorOverlayController : OverlayBase
     private Label _growthProjectionHeader = null!;
     private Label _growthProjectionBody = null!;
     private Button _openRespecShrineBtn = null!;
-    private string? _inspectedMentorId = "mentor_osric";
+    private string? _inspectedMentorId;
 
     // Tab 2: Party, Equipment & Party XP Bank
     private TextureRect _partyPortrait = null!;
     private Label _partyHeroHeader = null!;
     private Label _partyStatsBody = null!;
+    private Button _editFormationBtn = null!;
     private Label _xpBankLabel = null!;
     private HBoxContainer _xpSpendRow = null!;
     private Label _equippedSummaryLabel = null!;
@@ -51,21 +57,26 @@ public partial class CodexMentorOverlayController : OverlayBase
     private VBoxContainer _inventoryEquipList = null!;
     private string? _hoveredEquipmentId;
 
-    // Tab 3: Bonds & Relationships
+    // Tab 3: Party & Formation
+    private PartyFormationEditorWidget _formationEditor = null!;
+
+    // Tab 4: Bonds & Relationships
     private PanelContainer _bondsHeaderBanner = null!;
     private VBoxContainer _bondsCardsList = null!;
+
+    public PartyFormationEditorWidget FormationEditor => _formationEditor;
 
     protected override void BuildUi()
     {
         BuildStandardShell(
             "Party Skill Codex, Mentors, Equipment & Bonds",
-            "Open Party Skill Codex (0 Ink, 0 singleton caps) • Transparent Task-Based Mentors • Weight/AGL Loadout • Harmonious Bonds.",
+            "Open Party Skill Codex (0 Ink, 0 singleton caps) • Transparent Task-Based Mentors • Weight/AGL Loadout • Party Formation & Bonds.",
             out VBoxContainer body,
             out _closeButton,
             out _subtitleLabel,
             out _statusLabel);
 
-        // Shared 6-Hero Selector Strip
+        // Shared 1..6 Hero Selector Strip
         _heroStrip = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _heroStrip.AddThemeConstantOverride("separation", 6);
         body.AddChild(_heroStrip);
@@ -77,9 +88,15 @@ public partial class CodexMentorOverlayController : OverlayBase
         };
         body.AddChild(_tabs);
 
+        _codexTabIndex = _tabs.GetTabCount();
         BuildCodexBestiaryTab();
+        _mentorsTabIndex = _tabs.GetTabCount();
         BuildMentorsTab();
+        _partyGearTabIndex = _tabs.GetTabCount();
         BuildPartyEquipmentTab();
+        _formationTabIndex = _tabs.GetTabCount();
+        BuildFormationTab();
+        _bondsTabIndex = _tabs.GetTabCount();
         BuildBondsTab();
 
         _tabs.TabChanged += _ =>
@@ -92,6 +109,31 @@ public partial class CodexMentorOverlayController : OverlayBase
             PlayMove();
             RefreshContent();
         };
+    }
+
+    private void BuildFormationTab()
+    {
+        var scroll = new ScrollContainer
+        {
+            Name = "Party & Formation",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        _tabs.AddChild(scroll);
+
+        var margin = new MarginContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        margin.AddThemeConstantOverride("margin_left", 8);
+        margin.AddThemeConstantOverride("margin_right", 8);
+        margin.AddThemeConstantOverride("margin_top", 8);
+        margin.AddThemeConstantOverride("margin_bottom", 8);
+        scroll.AddChild(margin);
+
+        _formationEditor = new PartyFormationEditorWidget();
+        margin.AddChild(_formationEditor);
     }
 
     private void BuildCodexBestiaryTab()
@@ -263,6 +305,19 @@ public partial class CodexMentorOverlayController : OverlayBase
         _partyStatsBody = CreateBodyLabel(string.Empty, UiThemeFactory.TextLight, 13);
         leftVBox.AddChild(_partyStatsBody);
 
+        _editFormationBtn = new Button
+        {
+            Name = "BtnJumpToFormationEditor",
+            Text = "Edit Formation & Rows →",
+            CustomMinimumSize = new Vector2(0, 32)
+        };
+        _editFormationBtn.Pressed += () =>
+        {
+            PlayMove();
+            _tabs.CurrentTab = _formationTabIndex;
+        };
+        leftVBox.AddChild(_editFormationBtn);
+
         leftVBox.AddChild(new HSeparator());
 
         _xpBankLabel = CreateSectionTitle("Party Efficiency XP Bank: 0 XP", UiThemeFactory.DraconicAzure, 15);
@@ -338,11 +393,26 @@ public partial class CodexMentorOverlayController : OverlayBase
     protected override void OnOverlayOpened(string contextId)
     {
         _hoveredEquipmentId = null;
+        _formationEditor?.ResetSelection();
 
-        if (contextId.Contains("mentor", StringComparison.OrdinalIgnoreCase))
+        bool hasSession = TryGetSession(out GameSession session);
+        bool hasMentors = hasSession &&
+                          session.State.Progression.HasFeature(CanonicalFeatureFlags.MentorsCodex);
+        bool hasFormations = hasSession &&
+                             session.State.Progression.HasFeature(CanonicalFeatureFlags.Formations);
+        bool showFormationTab = hasSession &&
+                                session.State.Party.Heroes.Count >= 2 &&
+                                (hasMentors || hasFormations);
+
+        if ((contextId.Contains("formation", StringComparison.OrdinalIgnoreCase) ||
+             contextId.Contains("lineup", StringComparison.OrdinalIgnoreCase)) && showFormationTab)
         {
-            _tabs.CurrentTab = 1;
-            if (TryGetSession(out GameSession session) && session.Db.Mentors.ContainsKey(contextId))
+            _tabs.CurrentTab = _formationTabIndex;
+        }
+        else if (contextId.Contains("mentor", StringComparison.OrdinalIgnoreCase) && hasMentors)
+        {
+            _tabs.CurrentTab = _mentorsTabIndex;
+            if (hasSession && session.Db.Mentors.ContainsKey(contextId))
             {
                 _inspectedMentorId = contextId;
             }
@@ -351,16 +421,21 @@ public partial class CodexMentorOverlayController : OverlayBase
                  contextId.Contains("equip", StringComparison.OrdinalIgnoreCase) ||
                  contextId.Contains("xp", StringComparison.OrdinalIgnoreCase))
         {
-            _tabs.CurrentTab = 2;
+            _tabs.CurrentTab = _partyGearTabIndex;
         }
         else if (contextId.Contains("bond", StringComparison.OrdinalIgnoreCase))
         {
-            _tabs.CurrentTab = 3;
+            _tabs.CurrentTab = _bondsTabIndex;
         }
         else
         {
-            _tabs.CurrentTab = 0;
+            _tabs.CurrentTab = _codexTabIndex;
         }
+    }
+
+    protected override void OnOverlayClosing()
+    {
+        _formationEditor?.ResetSelection();
     }
 
     protected override Control? GetInitialFocusControl() =>
@@ -381,9 +456,35 @@ public partial class CodexMentorOverlayController : OverlayBase
             _selectedHeroId = state.Party.Heroes[0].HeroId;
         }
 
+        bool hasMentors = state.Progression.HasFeature(CanonicalFeatureFlags.MentorsCodex);
+        bool hasFormations = state.Progression.HasFeature(CanonicalFeatureFlags.Formations);
+        bool backRowAllowed = state.Party.Heroes.Count >= 4 &&
+                              state.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes);
+        bool showFormationTab = state.Party.Heroes.Count >= 2 && (hasMentors || hasFormations);
+        bool hasHaven = state.Progression.HasFeature(CanonicalFeatureFlags.HavenHub);
+
+        _tabs.SetTabHidden(_mentorsTabIndex, !hasMentors);
+        _tabs.SetTabHidden(_formationTabIndex, !showFormationTab);
+        _tabs.SetTabTitle(_formationTabIndex, hasFormations ? "Party & Formation" : "Party Lineup");
+        if (_tabs.CurrentTab >= 0 && _tabs.CurrentTab < _tabs.GetTabCount() && _tabs.IsTabHidden(_tabs.CurrentTab))
+        {
+            _tabs.CurrentTab = _codexTabIndex;
+        }
+
+        _editFormationBtn.Visible = showFormationTab;
+        if (showFormationTab)
+        {
+            _editFormationBtn.Text = backRowAllowed
+                ? "Edit Formation & Rows →"
+                : (hasFormations ? "Edit Party & Formation →" : "Edit Party Lineup →");
+        }
+
+        _openRespecShrineBtn.Visible = hasHaven;
+
         IReadOnlyList<string> unlockedCodex = SkillCodexEngine.GetAllUnlockedCodexSkills(state);
-        _statusLabel.Text =
-            $"Codex Skills: {unlockedCodex.Count}  |  Mentors: {state.Mentors.UnlockedMentorIds.Count}/{db.Mentors.Count}  |  Party XP Bank: {state.PartyXpBank}";
+        _statusLabel.Text = hasMentors
+            ? $"Codex Skills: {unlockedCodex.Count}  |  Mentors: {state.Mentors.UnlockedMentorIds.Count}/{db.Mentors.Count}  |  Party XP Bank: {state.PartyXpBank}"
+            : $"Codex Skills: {unlockedCodex.Count}  |  Party XP Bank: {state.PartyXpBank}";
         _subtitleLabel.Text =
             $"Party Progression Ledger — Selected Hero: {ResolveActorDisplayName(db, _selectedHeroId)}";
 
@@ -391,6 +492,7 @@ public partial class CodexMentorOverlayController : OverlayBase
         RefreshCodexBestiaryTab(session);
         RefreshMentorsTab(session);
         RefreshPartyEquipmentTab(session);
+        _formationEditor.Refresh(session);
         RefreshBondsTab(session);
     }
 
@@ -439,8 +541,11 @@ public partial class CodexMentorOverlayController : OverlayBase
         }
 
         string heroName = ResolveActorDisplayName(db, hero.HeroId);
+        string shareNote = state.Party.Heroes.Count <= 1
+            ? "Open Party Skill Codex (ZERO Skill Ink, ZERO singleton caps)"
+            : $"All {state.Party.Heroes.Count} recruited heroes share learned skills freely (ZERO Skill Ink, ZERO singleton caps)!";
         _codexSlotHeader.Text =
-            $"{heroName} — Equipped Codex Slots: {hero.EquippedCodexSkillIds.Count}/{HeroRuntimeState.MaxEquippedCodexSkills}  |  All 6 heroes share learned skills freely (ZERO Skill Ink, ZERO singleton caps)!";
+            $"{heroName} — Equipped Codex Slots: {hero.EquippedCodexSkillIds.Count}/{HeroRuntimeState.MaxEquippedCodexSkills}  |  {shareNote}";
 
         ClearChildren(_codexSkillsList);
         IReadOnlyList<string> unlockedSkillIds = SkillCodexEngine.GetAllUnlockedCodexSkills(state);
@@ -493,7 +598,9 @@ public partial class CodexMentorOverlayController : OverlayBase
                 head.AddThemeConstantOverride("separation", 6);
                 info.AddChild(head);
 
-                head.AddChild(CreateBodyLabel(skill.Name, UiThemeFactory.ParchmentLight, 14));
+                Label skillNameLbl = CreateBodyLabel(skill.Name, UiThemeFactory.ParchmentLight, 14);
+                skillNameLbl.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                head.AddChild(skillNameLbl);
                 head.AddChild(CreateBadge(
                     skill.Category == SkillCategory.CodexMentor ? "Mentor Feat" : "Azure Rune",
                     sourceColor,
@@ -505,8 +612,9 @@ public partial class CodexMentorOverlayController : OverlayBase
                 }
 
                 info.AddChild(CreateBodyLabel(skill.Description ?? string.Empty, UiThemeFactory.TextMuted, 11));
+                string countLabel = equippedByNames.Count == 1 ? "1 hero" : $"{equippedByNames.Count} heroes";
                 string holdersText = equippedByNames.Count > 0
-                    ? $"Equipped by ({equippedByNames.Count} heroes): {string.Join(", ", equippedByNames)}"
+                    ? $"Equipped by ({countLabel}): {string.Join(", ", equippedByNames)}"
                     : "Not currently slotted on any hero";
                 info.AddChild(CreateBodyLabel(holdersText, equippedOnHero ? UiThemeFactory.HpGreen : UiThemeFactory.TextMuted, 11));
 
@@ -576,7 +684,9 @@ public partial class CodexMentorOverlayController : OverlayBase
             var head = new HBoxContainer();
             head.AddThemeConstantOverride("separation", 6);
             info.AddChild(head);
-            head.AddChild(CreateBodyLabel($"{enemy.Name} (Lv {enemy.Level})", UiThemeFactory.ParchmentLight, 14));
+            Label enemyNameLbl = CreateBodyLabel($"{enemy.Name} (Lv {enemy.Level})", UiThemeFactory.ParchmentLight, 14);
+            enemyNameLbl.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            head.AddChild(enemyNameLbl);
             head.AddChild(CreateBadge(scanned ? "Scanned" : "Unscanned", scanned ? UiThemeFactory.HpGreen : UiThemeFactory.SlateHover, 10));
             if (defeated)
             {
@@ -623,6 +733,16 @@ public partial class CodexMentorOverlayController : OverlayBase
 
         string heroShort = ResolveActorDisplayName(db, hero.HeroId).Split(' ')[0];
 
+        if (string.IsNullOrWhiteSpace(_inspectedMentorId) ||
+            !db.Mentors.ContainsKey(_inspectedMentorId) ||
+            (!MentorEngine.IsMentorUnlocked(state, _inspectedMentorId) && state.Mentors.UnlockedMentorIds.Count > 0))
+        {
+            _inspectedMentorId = db.Mentors.Values
+                .OrderBy(m => m.Id, StringComparer.Ordinal)
+                .FirstOrDefault(m => MentorEngine.IsMentorUnlocked(state, m.Id))?.Id
+                ?? db.Mentors.Values.OrderBy(m => m.Id, StringComparer.Ordinal).FirstOrDefault()?.Id;
+        }
+
         ClearChildren(_mentorsCardsList);
         foreach (MentorDefinition mentor in db.Mentors.Values.OrderBy(m => m.Id, StringComparer.Ordinal))
         {
@@ -661,9 +781,15 @@ public partial class CodexMentorOverlayController : OverlayBase
             titleLine.AddThemeConstantOverride("separation", 6);
             headInfo.AddChild(titleLine);
 
-            titleLine.AddChild(CreateSectionTitle($"{mentor.Name} — {mentor.RoleTitle}", UiThemeFactory.ParchmentLight, 15));
+            Label mentorTitleLbl = CreateSectionTitle($"{mentor.Name} — {mentor.RoleTitle}", UiThemeFactory.ParchmentLight, 15);
+            mentorTitleLbl.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            titleLine.AddChild(mentorTitleLbl);
+            string locationName = !string.IsNullOrWhiteSpace(mentor.LocationZoneId) &&
+                                  db.Zones.TryGetValue(mentor.LocationZoneId, out ZoneDefinition? mz)
+                ? mz.Name
+                : (mentor.LocationZoneId ?? "Sunspire Reach");
             titleLine.AddChild(CreateBadge(
-                unlocked ? "Unlocked" : $"Meet in {mentor.LocationZoneId}",
+                unlocked ? "Unlocked" : $"Meet in {locationName}",
                 unlocked ? UiThemeFactory.HpGreen : UiThemeFactory.StrainOverdrive,
                 10));
 
@@ -754,6 +880,7 @@ public partial class CodexMentorOverlayController : OverlayBase
                     completed ? "UNLOCKED" : $"{currentVal}/{feat.Threshold}",
                     completed ? UiThemeFactory.HpGreen : UiThemeFactory.AntiqueGoldBright,
                     12);
+                countLbl.AutowrapMode = TextServer.AutowrapMode.Off;
                 countLbl.CustomMinimumSize = new Vector2(76, 0);
                 countLbl.HorizontalAlignment = HorizontalAlignment.Right;
                 featRow.AddChild(countLbl);
@@ -811,10 +938,16 @@ public partial class CodexMentorOverlayController : OverlayBase
 
         _partyPortrait.Texture = ProceduralSpriteFactory.GetPortraitCard(def, hero.ExhaustionStacks > 0 ? "damaged" : "neutral");
         string fixedElems = string.Join(", ", def.FixedElements);
-        string rowStr = state.Party.FrontIndices.Contains(state.Party.Heroes.IndexOf(hero)) ? "Front Row" : "Back Row";
+        int slotIdx = state.Party.GetHeroSlotIndex(hero.HeroId);
+        string rowStr = slotIdx is >= 0 and <= 2
+            ? $"Front Slot {slotIdx + 1}"
+            : (slotIdx >= 3 ? $"Back Slot {slotIdx - 2}" : "Unassigned");
+        string formTag = state.Progression.HasFeature(CanonicalFeatureFlags.Formations) && state.Party.Heroes.Count >= 2
+            ? $" ({state.Party.ActiveFormation})"
+            : string.Empty;
         _partyHeroHeader.Text =
             $"{def.Name} ({def.Lineage ?? def.Archetype})\n" +
-            $"Lv {hero.Level}  |  EXP {hero.Exp} / {expNext}  |  {rowStr} ({state.Party.ActiveFormation})\n" +
+            $"Lv {hero.Level}  |  EXP {hero.Exp} / {expNext}  |  {rowStr}{formTag}\n" +
             $"Field Verb: {def.FieldVerbName}  |  Fixed: {fixedElems}";
 
         string sureEyeNote = HeroStatCalculator.HasMentorCreed(db, hero, CanonicalCreedIds.SureEyeForge)
@@ -1076,26 +1209,44 @@ public partial class CodexMentorOverlayController : OverlayBase
         GameState state = session.State;
 
         ClearChildren(_bondsHeaderBanner);
+        int recruitedRomanceTotal = state.Party.Heroes.Count(
+            h => db.Heroes.TryGetValue(h.HeroId, out HeroDefinition? d) && d.Romanceable);
+        bool hasTorin = state.Party.HasHero("hero_torin");
         int romanceR2 = BondEngine.CountRomanceCompanionsAtRank(state, db, 2);
         bool multiRomance = BondEngine.IsHarmoniousMultiRomanceActive(state, db);
-        int torinRank = state.Bonds.GetBondRank("hero_torin");
 
         var headVBox = new VBoxContainer();
         headVBox.AddThemeConstantOverride("separation", 3);
         _bondsHeaderBanner.AddChild(headVBox);
 
+        string headerTitle = recruitedRomanceTotal == 0
+            ? "Companion Bonds & Found Family"
+            : (multiRomance
+                ? $"♥ Harmonious Pro-Harem Hearth ACTIVE ({romanceR2}/{recruitedRomanceTotal} Romance Companions at Rank 2+ — Zero Jealousy Lockouts!)"
+                : $"Companion Bonds & Found Family ({romanceR2}/{recruitedRomanceTotal} Recruited Romance Companions at Rank 2+ • Zero Jealousy Lockouts)");
         headVBox.AddChild(CreateSectionTitle(
-            multiRomance
-                ? $"♥ Harmonious Pro-Harem Hearth ACTIVE ({romanceR2}/4 Romance Companions at Rank 2+ — Zero Jealousy Lockouts!)"
-                : $"Companion Bonds & Found Family ({romanceR2}/4 Female Companions at Rank 2+ • Zero Jealousy Lockouts)",
+            headerTitle,
             multiRomance ? new Color("#F78FB3") : UiThemeFactory.AntiqueGoldBright,
             15));
-        headVBox.AddChild(CreateBodyLabel(
-            $"Torin's Sworn Brotherhood: Rank {torinRank} (Devoted to sweetheart Mina waiting at Amberhearth — zero romantic rivalry!). Bond Rank 2+ grants +5% Kith Art potency & +5% Ally-Resonance Hybrid stats.",
-            UiThemeFactory.ParchmentLight,
-            12));
+
+        if (hasTorin)
+        {
+            int torinRank = state.Bonds.GetBondRank("hero_torin");
+            headVBox.AddChild(CreateBodyLabel(
+                $"Torin's Sworn Brotherhood: Rank {torinRank} (Devoted to sweetheart Mina waiting at Amberhearth — zero romantic rivalry!). Bond Rank 2+ grants +5% Kith Art potency & +5% Ally-Resonance Hybrid stats.",
+                UiThemeFactory.ParchmentLight,
+                12));
+        }
+        else
+        {
+            headVBox.AddChild(CreateBodyLabel(
+                "Bond Rank 2+ grants +5% Kith Art potency & +5% Ally-Resonance Hybrid stats with zero jealousy lockouts.",
+                UiThemeFactory.ParchmentLight,
+                12));
+        }
 
         ClearChildren(_bondsCardsList);
+        int renderedCount = 0;
         foreach (HeroRuntimeState hero in state.Party.Heroes)
         {
             HeroDefinition def = db.Heroes[hero.HeroId];
@@ -1104,6 +1255,7 @@ public partial class CodexMentorOverlayController : OverlayBase
                 continue;
             }
 
+            renderedCount++;
             CompanionBondSummary sum = BondEngine.GetCompanionBondSummary(state, db, hero.HeroId);
             Color accent = sum.IsBroBond ? UiThemeFactory.AntiqueGoldBright : new Color("#F288B4");
 
@@ -1128,7 +1280,9 @@ public partial class CodexMentorOverlayController : OverlayBase
             topLine.AddThemeConstantOverride("separation", 6);
             info.AddChild(topLine);
 
-            topLine.AddChild(CreateSectionTitle($"{def.Name} — Bond Rank {sum.BondRank} / {BondEngine.MaxBondRank}", UiThemeFactory.ParchmentLight, 15));
+            Label bondTitleLbl = CreateSectionTitle($"{def.Name} — Bond Rank {sum.BondRank} / {BondEngine.MaxBondRank}", UiThemeFactory.ParchmentLight, 15);
+            bondTitleLbl.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            topLine.AddChild(bondTitleLbl);
             topLine.AddChild(CreateBadge(
                 sum.IsBroBond ? "Sworn Bro-Bond • Mina @ Amberhearth" : "Harmonious Romance ♥",
                 accent,
@@ -1144,10 +1298,13 @@ public partial class CodexMentorOverlayController : OverlayBase
             info.AddChild(xpRow);
 
             xpRow.AddChild(CreateColoredBar(sum.AffinityScore, nextThreshold, accent, 14));
-            xpRow.AddChild(CreateBodyLabel(
+            Label bondXpLbl = CreateBodyLabel(
                 sum.NextRankThreshold.HasValue ? $"{sum.AffinityScore}/{sum.NextRankThreshold.Value} Bond XP" : $"{sum.AffinityScore} XP (MAX)",
                 UiThemeFactory.ParchmentLight,
-                12));
+                12);
+            bondXpLbl.AutowrapMode = TextServer.AutowrapMode.Off;
+            bondXpLbl.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
+            xpRow.AddChild(bondXpLbl);
 
             string favMeals = string.Join(", ", def.FavoriteMealIds.Select(id => ResolveItemName(db, id)));
             info.AddChild(CreateBodyLabel($"Favorite Meals (+10 Bond XP): {favMeals}", UiThemeFactory.TextMuted, 12));
@@ -1190,6 +1347,17 @@ public partial class CodexMentorOverlayController : OverlayBase
             }
 
             _bondsCardsList.AddChild(card);
+        }
+
+        if (renderedCount == 0)
+        {
+            PanelContainer emptyBondCard = CreateStyledCard(UiThemeFactory.SlateHover, UiThemeFactory.SlateDark, padH: 12, padV: 12);
+            emptyBondCard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            emptyBondCard.AddChild(CreateBodyLabel(
+                "Kael travels solo for now. Meet companions across Alderbrook Vale to form harmonious bonds and unlock Kith Resonance synergies!",
+                UiThemeFactory.TextMuted,
+                13));
+            _bondsCardsList.AddChild(emptyBondCard);
         }
     }
 

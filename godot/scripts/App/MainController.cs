@@ -43,6 +43,7 @@ public partial class MainController : Node
 
     private readonly Dictionary<string, OverlayBase> _overlays = new(StringComparer.Ordinal);
     private readonly Queue<string> _bossRushQueue = new();
+    private readonly List<string> _pendingStoryBeatQueue = [];
 
     private Node3D _worldContainer = null!;
     private Node3D _combatContainer = null!;
@@ -67,7 +68,9 @@ public partial class MainController : Node
     private int _bossRushStageIndex;
     private int _bossRushTotalStages;
     private bool _bossRushAmbushEx;
-    private bool _smokeTestRunning;
+    private string _activeStoryBeatId = string.Empty;
+    private string _activeEncounterPackId = string.Empty;
+    private HeadlessCliOptions _cliOptions = new(HeadlessCliMode.None);
 
     public ZoneBase3D? ActiveZone => _activeZone;
 
@@ -85,17 +88,32 @@ public partial class MainController : Node
 
     public bool IsTitleScreenOpen => _titleScreen is not null && GodotObject.IsInstanceValid(_titleScreen) && _titleScreen.Visible;
 
+    public bool IsHeadlessCliRunning => _cliOptions.Mode is HeadlessCliMode.SmokeTest or HeadlessCliMode.E2eProbe;
+
     public override void _Ready()
     {
+        _cliOptions = HeadlessCliOptions.ParseFromProcess();
+        if (_cliOptions.Mode == HeadlessCliMode.Error)
+        {
+            GD.PrintErr($"[HEADLESS CLI ERROR] {_cliOptions.ErrorMessage}");
+            CallDeferred(MethodName.QuitWithHeadlessError, _cliOptions.ExitCode);
+            return;
+        }
+
         EnsureCoreContainers();
         BuildToastBanner();
         InstantiatePersistentUi();
         ConnectSessionSignals();
 
-        if (HasSmokeTestFlag())
+        if (_cliOptions.Mode == HeadlessCliMode.SmokeTest)
         {
-            _smokeTestRunning = true;
             CallDeferred(MethodName.BeginHeadlessSmokeTest);
+            return;
+        }
+
+        if (_cliOptions.Mode == HeadlessCliMode.E2eProbe)
+        {
+            CallDeferred(MethodName.BeginHeadlessE2eProbe);
             return;
         }
 
@@ -112,7 +130,7 @@ public partial class MainController : Node
 
     public override void _Input(InputEvent @event)
     {
-        if (_smokeTestRunning)
+        if (_cliOptions.Mode == HeadlessCliMode.Error)
         {
             return;
         }
@@ -161,19 +179,28 @@ public partial class MainController : Node
     public void ReturnToTitleScreen()
     {
         ClearBossRushState();
+        ClearPendingStoryBeats();
+        _activeEncounterPackId = string.Empty;
         CloseActiveOverlaySilently();
         CleanUpCombatArenaNode();
         CleanUpActiveZoneNode();
         _titleScreen.OpenTitleScreen();
     }
 
+    public void ClearPendingStoryBeats()
+    {
+        _pendingStoryBeatQueue.Clear();
+        _activeStoryBeatId = string.Empty;
+    }
+
     public void TransitionToZone(string zoneId, string spawnPoint = "")
     {
         ClearBossRushState();
-        LoadZoneInternal(zoneId, spawnPoint);
+        _activeEncounterPackId = string.Empty;
+        LoadZoneInternal(zoneId, spawnPoint, evaluateZoneEnterBeats: true);
     }
 
-    private void LoadZoneInternal(string zoneId, string spawnPoint = "")
+    private void LoadZoneInternal(string zoneId, string spawnPoint = "", bool evaluateZoneEnterBeats = true)
     {
         if (string.IsNullOrWhiteSpace(zoneId))
         {
@@ -203,6 +230,11 @@ public partial class MainController : Node
             _activeZone.SpawnAt(resolvedSpawn);
             _activeZone.RefreshWorldState();
             _activeZone.SetInputActive(!_debugOverlay.IsOpen);
+            if (evaluateZoneEnterBeats)
+            {
+                CallDeferred(MethodName.EvaluateZoneEnterStoryBeats, zoneId);
+            }
+
             return;
         }
 
@@ -230,6 +262,46 @@ public partial class MainController : Node
         RestoreZonePresentation(zone);
         zone.RefreshWorldState();
         zone.SetInputActive(!_debugOverlay.IsOpen);
+        if (evaluateZoneEnterBeats)
+        {
+            CallDeferred(MethodName.EvaluateZoneEnterStoryBeats, zoneId);
+        }
+    }
+
+    private void EvaluateZoneEnterStoryBeats(string zoneId)
+    {
+        if (IsInCombat || IsTitleScreenOpen)
+        {
+            return;
+        }
+
+        if (_activeZone is null ||
+            !GodotObject.IsInstanceValid(_activeZone) ||
+            !string.Equals(_activeZone.ZoneId, zoneId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (GameSession.Instance is not { IsInitialized: true } session)
+        {
+            return;
+        }
+
+        session.EvaluateAndTriggerStoryBeats(StoryBeatTriggerType.OnZoneEnter, zoneId);
+
+        if (_pendingStoryBeatQueue.Count > 0 &&
+            !IsInCombat &&
+            !IsTitleScreenOpen &&
+            _activeOverlay is null &&
+            (_debugOverlay is null || !_debugOverlay.IsOpen))
+        {
+            int countBefore = _pendingStoryBeatQueue.Count;
+            bool triggeredBeat = TryDequeueAndTriggerPendingStoryBeat();
+            if (triggeredBeat || _pendingStoryBeatQueue.Count != countBefore)
+            {
+                _activeZone.RefreshWorldState();
+            }
+        }
     }
 
     public void StartBattleEncounter(
@@ -313,6 +385,8 @@ public partial class MainController : Node
             return;
         }
 
+        RequeueActiveStoryBeatIfInterrupted(resolvedContext);
+
         _titleScreen.CloseTitleScreen();
 
         if (_activeOverlay is not null && !ReferenceEquals(_activeOverlay, target))
@@ -323,6 +397,13 @@ public partial class MainController : Node
         if (_activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
         {
             _activeZone.SetInputActive(false);
+        }
+
+        if (_activeCombatArena is not null &&
+            GodotObject.IsInstanceValid(_activeCombatArena) &&
+            _activeCombatArena.IsEncounterActive)
+        {
+            _activeCombatArena.Hud?.SetExternalModalOpen(true);
         }
 
         _activeOverlay = target;
@@ -340,12 +421,8 @@ public partial class MainController : Node
     public void ExitCombatCleanly()
     {
         ClearBossRushState();
+        _activeEncounterPackId = string.Empty;
         CleanUpCombatArenaNode();
-
-        if (GameSession.Instance is not null)
-        {
-            GameSession.Instance.ActiveCombat = null;
-        }
 
         if (_activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
         {
@@ -441,6 +518,7 @@ public partial class MainController : Node
 
         _titleScreen.Visible = false;
         _titleScreen.StartNewGameRequested += OnTitleStartNewGame;
+        _titleScreen.StartSandboxRequested += OnTitleStartSandbox;
         _titleScreen.LoadSnapshotRequested += OnTitleLoadSnapshot;
         _titleScreen.QuickPracticeArenaRequested += OnTitleQuickPracticeArena;
         _titleScreen.QuickBossRushRequested += OnTitleQuickBossRush;
@@ -502,6 +580,9 @@ public partial class MainController : Node
         session.BattleEnded += OnBattleEnded;
         session.OverlayRequested += OnOverlayRequested;
         session.ToastMessage += OnToastMessage;
+        session.StoryBeatRequested += OnStoryBeatRequested;
+        session.SessionReset += OnSessionReset;
+        session.IsStoryBeatInFlightCheck = IsStoryBeatActiveOrQueued;
         _sessionSignalsConnected = true;
     }
 
@@ -518,6 +599,13 @@ public partial class MainController : Node
         session.BattleEnded -= OnBattleEnded;
         session.OverlayRequested -= OnOverlayRequested;
         session.ToastMessage -= OnToastMessage;
+        session.StoryBeatRequested -= OnStoryBeatRequested;
+        session.SessionReset -= OnSessionReset;
+        if (session.IsStoryBeatInFlightCheck == IsStoryBeatActiveOrQueued)
+        {
+            session.IsStoryBeatInFlightCheck = null;
+        }
+
         _sessionSignalsConnected = false;
     }
 
@@ -526,6 +614,7 @@ public partial class MainController : Node
         if (_titleScreen is not null && GodotObject.IsInstanceValid(_titleScreen))
         {
             _titleScreen.StartNewGameRequested -= OnTitleStartNewGame;
+            _titleScreen.StartSandboxRequested -= OnTitleStartSandbox;
             _titleScreen.LoadSnapshotRequested -= OnTitleLoadSnapshot;
             _titleScreen.QuickPracticeArenaRequested -= OnTitleQuickPracticeArena;
             _titleScreen.QuickBossRushRequested -= OnTitleQuickBossRush;
@@ -554,19 +643,29 @@ public partial class MainController : Node
 
     private void LaunchSingleCombatStage(string encounterPackId, bool isAmbushEx, string practiceGolemMode)
     {
+        RequeueActiveStoryBeatIfInterrupted();
         _titleScreen.CloseTitleScreen();
         CloseActiveOverlaySilently();
+        _activeEncounterPackId = encounterPackId;
+
+        string? newlyLoadedFallbackZoneId = null;
 
         // Ensure a backing 3D world zone exists so returning from sandbox/F1 combat lands safely in-world.
         if (_activeZone is null || !GodotObject.IsInstanceValid(_activeZone))
         {
-            string fallbackZoneId = GameSession.Instance?.State.ActiveZoneId ?? "zone_pastoral_valley";
-            if (string.Equals(encounterPackId, "pack_haven_golem", StringComparison.Ordinal))
+            GameSession? session = GameSession.Instance;
+            string fallbackZoneId = session?.State.ActiveZoneId ?? "zone_pastoral_valley";
+            if (string.Equals(encounterPackId, "pack_haven_golem", StringComparison.Ordinal) &&
+                (session is null || !session.IsInitialized || session.IsZoneAccessible("zone_frontier_haven")))
             {
                 fallbackZoneId = "zone_frontier_haven";
             }
 
-            LoadZoneInternal(fallbackZoneId, "default");
+            LoadZoneInternal(fallbackZoneId, "default", evaluateZoneEnterBeats: false);
+            if (_activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
+            {
+                newlyLoadedFallbackZoneId = _activeZone.ZoneId;
+            }
         }
 
         if (_activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
@@ -594,6 +693,12 @@ public partial class MainController : Node
         _combatContainer.AddChild(arena);
         _activeCombatArena = arena;
         arena.StartEncounter(encounterPackId, isAmbushEx, practiceGolemMode ?? string.Empty);
+
+        if (!string.IsNullOrEmpty(newlyLoadedFallbackZoneId) &&
+            GameSession.Instance is { IsInitialized: true } fallbackSession)
+        {
+            fallbackSession.EvaluateAndTriggerStoryBeats(StoryBeatTriggerType.OnZoneEnter, newlyLoadedFallbackZoneId);
+        }
     }
 
     private void LaunchNextBossRushStage()
@@ -625,19 +730,35 @@ public partial class MainController : Node
 
     private void CleanUpCombatArenaNode()
     {
-        if (_activeCombatArena is null)
+        bool clearedActiveCombat = false;
+        if (GameSession.Instance is not null &&
+            GodotObject.IsInstanceValid(GameSession.Instance) &&
+            GameSession.Instance.ActiveCombat is not null)
         {
-            return;
+            GameSession.Instance.ActiveCombat = null;
+            clearedActiveCombat = true;
         }
 
-        IsometricCombatArenaController arena = _activeCombatArena;
-        _activeCombatArena = null;
-
-        if (GodotObject.IsInstanceValid(arena))
+        if (_activeCombatArena is not null)
         {
-            arena.CleanUpEncounter();
-            arena.GetParent()?.RemoveChild(arena);
-            arena.QueueFree();
+            IsometricCombatArenaController arena = _activeCombatArena;
+            _activeCombatArena = null;
+
+            if (GodotObject.IsInstanceValid(arena))
+            {
+                arena.CleanUpEncounter();
+                arena.GetParent()?.RemoveChild(arena);
+                arena.QueueFree();
+            }
+        }
+
+        if (clearedActiveCombat &&
+            IsInsideTree() &&
+            _debugOverlay is not null &&
+            GodotObject.IsInstanceValid(_debugOverlay) &&
+            _debugOverlay.IsInsideTree())
+        {
+            _debugOverlay.RefreshAll();
         }
     }
 
@@ -725,25 +846,48 @@ public partial class MainController : Node
 
     private void OnTitleStartNewGame(int difficultyPreset, bool isNgPlus)
     {
-        GameSession.Instance.StartNewGame((DifficultyPreset)difficultyPreset, isNgPlus);
+        ClearPendingStoryBeats();
+        GameSession.Instance.StartNewGame(
+            (DifficultyPreset)difficultyPreset,
+            isNgPlus,
+            startMode: GameStartMode.StoryCampaign);
+        TransitionToZone("zone_pastoral_valley", "default");
+    }
+
+    private void OnTitleStartSandbox(int difficultyPreset, bool isNgPlus)
+    {
+        ClearPendingStoryBeats();
+        GameSession.Instance.StartNewGame(
+            (DifficultyPreset)difficultyPreset,
+            isNgPlus,
+            startMode: GameStartMode.VerticalSliceSandbox);
         TransitionToZone("zone_pastoral_valley", "default");
     }
 
     private void OnTitleLoadSnapshot(string slotName)
     {
+        ClearPendingStoryBeats();
         GameSession.Instance.LoadSnapshotFromDisk(slotName);
     }
 
     private void OnTitleQuickPracticeArena(int difficultyPreset, bool isNgPlus)
     {
-        GameSession.Instance.StartNewGame((DifficultyPreset)difficultyPreset, isNgPlus);
+        ClearPendingStoryBeats();
+        GameSession.Instance.StartNewGame(
+            (DifficultyPreset)difficultyPreset,
+            isNgPlus,
+            startMode: GameStartMode.VerticalSliceSandbox);
         GameSession.Instance.DebugWarpToPoint("plot_arena");
         StartBattleEncounter("pack_haven_golem", isAmbushEx: false, practiceGolemMode: "neutral");
     }
 
     private void OnTitleQuickBossRush(int difficultyPreset, bool isNgPlus)
     {
-        GameSession.Instance.StartNewGame((DifficultyPreset)difficultyPreset, isNgPlus);
+        ClearPendingStoryBeats();
+        GameSession.Instance.StartNewGame(
+            (DifficultyPreset)difficultyPreset,
+            isNgPlus,
+            startMode: GameStartMode.VerticalSliceSandbox);
         GameSession.Instance.DebugUpgradeAllHavenPlotsToMax();
         GameSession.Instance.DebugWarpToPoint("plot_arena");
         StartBossRushChallenge("arena_boss_rush", isAmbushEx: false);
@@ -769,6 +913,10 @@ public partial class MainController : Node
         bool isVictory = string.Equals(outcome, "victory", StringComparison.OrdinalIgnoreCase);
         bool isDefeat = string.Equals(outcome, "defeat", StringComparison.OrdinalIgnoreCase);
         bool isIronboundCollapse = string.Equals(outcome, "ironbound_collapse", StringComparison.OrdinalIgnoreCase);
+
+        string endedPackId = !string.IsNullOrWhiteSpace(_activeEncounterPackId)
+            ? _activeEncounterPackId
+            : (GameSession.Instance?.LastBattleEncounterPackId ?? string.Empty);
 
         if (_activeArenaChallengeId is { Length: > 0 } completedChallengeId)
         {
@@ -803,6 +951,7 @@ public partial class MainController : Node
         }
 
         CleanUpCombatArenaNode();
+        _activeEncounterPackId = string.Empty;
 
         if (isIronboundCollapse || isDefeat)
         {
@@ -820,8 +969,32 @@ public partial class MainController : Node
         if (_activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
         {
             RestoreZonePresentation(_activeZone);
+        }
+
+        if (isVictory &&
+            !string.IsNullOrWhiteSpace(endedPackId) &&
+            !IsTitleScreenOpen &&
+            GameSession.Instance is { IsInitialized: true } postSession)
+        {
+            postSession.EvaluateAndTriggerStoryBeats(StoryBeatTriggerType.OnPackDefeated, endedPackId);
+        }
+
+        if (!IsInCombat &&
+            !IsTitleScreenOpen &&
+            _activeOverlay is null &&
+            (_debugOverlay is null || !_debugOverlay.IsOpen))
+        {
+            TryDequeueAndTriggerPendingStoryBeat();
+        }
+
+        if (_activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
+        {
             _activeZone.RefreshWorldState();
-            _activeZone.SetInputActive(!_debugOverlay.IsOpen && _activeOverlay is null && !IsTitleScreenOpen);
+            _activeZone.SetInputActive(
+                !IsInCombat &&
+                !IsTitleScreenOpen &&
+                _activeOverlay is null &&
+                (_debugOverlay is null || !_debugOverlay.IsOpen));
         }
     }
 
@@ -830,21 +1003,232 @@ public partial class MainController : Node
         OpenOverlayById(overlayId, contextId);
     }
 
+    private void OnSessionReset()
+    {
+        ClearPendingStoryBeats();
+    }
+
+    private bool ContainsPendingStoryBeat(string beatId)
+    {
+        for (int i = 0; i < _pendingStoryBeatQueue.Count; i++)
+        {
+            if (string.Equals(_pendingStoryBeatQueue[i], beatId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void RemovePendingStoryBeat(string beatId)
+    {
+        for (int i = _pendingStoryBeatQueue.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(_pendingStoryBeatQueue[i], beatId, StringComparison.Ordinal))
+            {
+                _pendingStoryBeatQueue.RemoveAt(i);
+            }
+        }
+    }
+
+    private void RequeueActiveStoryBeatIfInterrupted(string incomingContext = "")
+    {
+        if (string.IsNullOrWhiteSpace(_activeStoryBeatId))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(incomingContext))
+        {
+            string trimmedContext = incomingContext.Trim();
+            if (string.Equals(trimmedContext, $"story_beat:{_activeStoryBeatId}", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmedContext, _activeStoryBeatId, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        string interruptedBeatId = _activeStoryBeatId;
+        _activeStoryBeatId = string.Empty;
+
+        if (GameSession.Instance is { IsInitialized: true } session &&
+            IsStoryBeatEligibleToFire(session, interruptedBeatId))
+        {
+            RemovePendingStoryBeat(interruptedBeatId);
+            _pendingStoryBeatQueue.Insert(0, interruptedBeatId);
+        }
+    }
+
+    private bool IsStoryBeatActiveOrQueued(string beatId)
+    {
+        if (string.IsNullOrWhiteSpace(beatId))
+        {
+            return false;
+        }
+
+        return string.Equals(_activeStoryBeatId, beatId, StringComparison.Ordinal) ||
+               ContainsPendingStoryBeat(beatId);
+    }
+
+    private static bool IsStoryBeatEligibleToFire(GameSession session, string beatId)
+    {
+        if (string.IsNullOrWhiteSpace(beatId) ||
+            session.State.Progression.StartMode == GameStartMode.VerticalSliceSandbox ||
+            session.State.Progression.IsBeatCompleted(beatId) ||
+            !session.Db.StoryBeats.TryGetValue(beatId, out StoryBeatDefinition? beat))
+        {
+            return false;
+        }
+
+        if (beat.TriggerType != StoryBeatTriggerType.Manual &&
+            !string.IsNullOrWhiteSpace(beat.ZoneId) &&
+            !string.Equals(beat.ZoneId, session.State.ActiveZoneId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < beat.PrerequisiteBeatIds.Count; i++)
+        {
+            if (!session.State.Progression.IsBeatCompleted(beat.PrerequisiteBeatIds[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void OnStoryBeatRequested(string beatId)
+    {
+        if (string.IsNullOrWhiteSpace(beatId) || GameSession.Instance is not { IsInitialized: true } session)
+        {
+            return;
+        }
+
+        if (!IsStoryBeatEligibleToFire(session, beatId) ||
+            string.Equals(_activeStoryBeatId, beatId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (IsInCombat || IsTitleScreenOpen || _activeOverlay is not null || (_debugOverlay is not null && _debugOverlay.IsOpen))
+        {
+            if (!ContainsPendingStoryBeat(beatId))
+            {
+                _pendingStoryBeatQueue.Add(beatId);
+            }
+
+            return;
+        }
+
+        TriggerStoryBeatDialogue(beatId);
+    }
+
+    public void TriggerStoryBeatDialogue(string beatId)
+    {
+        if (string.IsNullOrWhiteSpace(beatId) || GameSession.Instance is not { IsInitialized: true } session)
+        {
+            return;
+        }
+
+        if (!IsStoryBeatEligibleToFire(session, beatId))
+        {
+            return;
+        }
+
+        RequeueActiveStoryBeatIfInterrupted($"story_beat:{beatId}");
+        RemovePendingStoryBeat(beatId);
+
+        if (_activeOverlay is not null &&
+            (!_overlays.TryGetValue("dialogue", out OverlayBase? dialogueOverlay) ||
+             !ReferenceEquals(_activeOverlay, dialogueOverlay)))
+        {
+            CloseActiveOverlaySilently();
+        }
+
+        _activeStoryBeatId = beatId;
+        OpenOverlayById("dialogue", $"story_beat:{beatId}");
+    }
+
+    private bool TryDequeueAndTriggerPendingStoryBeat()
+    {
+        if (IsInCombat || IsTitleScreenOpen || _activeOverlay is not null || (_debugOverlay?.IsOpen == true))
+        {
+            return false;
+        }
+
+        if (GameSession.Instance is not { IsInitialized: true } session)
+        {
+            return false;
+        }
+
+        if (session.State.Progression.StartMode == GameStartMode.VerticalSliceSandbox)
+        {
+            _pendingStoryBeatQueue.Clear();
+            return false;
+        }
+
+        while (_pendingStoryBeatQueue.Count > 0)
+        {
+            string nextBeatId = _pendingStoryBeatQueue[0];
+            _pendingStoryBeatQueue.RemoveAt(0);
+            if (IsStoryBeatEligibleToFire(session, nextBeatId))
+            {
+                TriggerStoryBeatDialogue(nextBeatId);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void OnActiveOverlayClosed()
     {
         _activeOverlay = null;
+        _activeStoryBeatId = string.Empty;
         if (_suppressWorldResumeOnOverlayClose)
         {
             return;
         }
 
+        if (IsInCombat && _activeCombatArena is not null && GodotObject.IsInstanceValid(_activeCombatArena))
+        {
+            bool loomOpen = _activeCombatArena.AspectLoomModal is not null &&
+                            GodotObject.IsInstanceValid(_activeCombatArena.AspectLoomModal) &&
+                            _activeCombatArena.AspectLoomModal.IsOpen;
+            bool debugOpen = _debugOverlay is not null && GodotObject.IsInstanceValid(_debugOverlay) && _debugOverlay.IsOpen;
+            _activeCombatArena.Hud?.SetExternalModalOpen(debugOpen || loomOpen);
+            if (!debugOpen)
+            {
+                if (loomOpen)
+                {
+                    _activeCombatArena.AspectLoomModal!.EnsureFocusInsideModal();
+                }
+                else
+                {
+                    _activeCombatArena.Hud?.GrabDefaultCommandFocus();
+                }
+            }
+
+            return;
+        }
+
         if (_activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
         {
-            _activeZone.RefreshWorldState();
             if (!IsInCombat && !IsTitleScreenOpen && !_debugOverlay.IsOpen)
             {
-                _activeZone.SetInputActive(true);
+                bool triggeredBeat = TryDequeueAndTriggerPendingStoryBeat();
+                _activeZone.RefreshWorldState();
+                if (!triggeredBeat)
+                {
+                    _activeZone.SetInputActive(true);
+                }
+
+                return;
             }
+
+            _activeZone.RefreshWorldState();
         }
         else if (!IsInCombat && !IsTitleScreenOpen && _titleScreen is not null && GodotObject.IsInstanceValid(_titleScreen))
         {
@@ -858,8 +1242,82 @@ public partial class MainController : Node
         ShowToastBanner(text);
     }
 
+    private bool PruneIneligiblePendingStoryBeats(GameSession session)
+    {
+        if (session.State.Progression.StartMode == GameStartMode.VerticalSliceSandbox)
+        {
+            if (_pendingStoryBeatQueue.Count == 0)
+            {
+                return false;
+            }
+
+            _pendingStoryBeatQueue.Clear();
+            return true;
+        }
+
+        bool removedAny = false;
+        for (int i = _pendingStoryBeatQueue.Count - 1; i >= 0; i--)
+        {
+            if (!IsStoryBeatEligibleToFire(session, _pendingStoryBeatQueue[i]))
+            {
+                _pendingStoryBeatQueue.RemoveAt(i);
+                removedAny = true;
+            }
+        }
+
+        return removedAny;
+    }
+
+    public bool DismissActiveStoryBeatOverlay() =>
+        CloseActiveStoryBeatIfStale(forceDismissActiveStoryBeat: true);
+
+    private bool CloseActiveStoryBeatIfStale(bool forceDismissActiveStoryBeat = false)
+    {
+        if (GameSession.Instance is not { IsInitialized: true } session)
+        {
+            return false;
+        }
+
+        bool prunedQueue = PruneIneligiblePendingStoryBeats(session);
+        bool closedActive = false;
+
+        if (_activeOverlay is DialogueBondOverlayController dlg &&
+            GodotObject.IsInstanceValid(dlg) &&
+            !string.IsNullOrWhiteSpace(_activeStoryBeatId) &&
+            string.Equals(dlg.ActiveStoryBeatId, _activeStoryBeatId, StringComparison.Ordinal))
+        {
+            bool isSandbox = session.State.Progression.StartMode == GameStartMode.VerticalSliceSandbox;
+            bool stageSuperseded = session.Db.StoryBeats.TryGetValue(_activeStoryBeatId, out StoryBeatDefinition? activeBeat) &&
+                                   session.State.Progression.CurrentStoryStage > activeBeat.StageIndex;
+            bool staleLines = !dlg.IsSpotlightBannerVisible && !IsStoryBeatEligibleToFire(session, _activeStoryBeatId);
+
+            if (forceDismissActiveStoryBeat || isSandbox || stageSuperseded || staleLines)
+            {
+                _activeStoryBeatId = string.Empty;
+                CloseActiveOverlaySilently();
+                closedActive = true;
+            }
+        }
+
+        if ((closedActive || prunedQueue) && _activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
+        {
+            _activeZone.RefreshWorldState();
+            if (closedActive && !_debugOverlay.IsOpen && !IsInCombat && !IsTitleScreenOpen && _activeOverlay is null)
+            {
+                _activeZone.SetInputActive(true);
+            }
+        }
+
+        return closedActive || prunedQueue;
+    }
+
     private void OnDebugOverlayToggled(bool isOpen)
     {
+        if (!isOpen)
+        {
+            CloseActiveStoryBeatIfStale();
+        }
+
         if (_activeZone is not null && GodotObject.IsInstanceValid(_activeZone))
         {
             if (isOpen)
@@ -868,14 +1326,47 @@ public partial class MainController : Node
             }
             else if (!IsInCombat && _activeOverlay is null && !IsTitleScreenOpen)
             {
+                bool triggeredBeat = TryDequeueAndTriggerPendingStoryBeat();
                 _activeZone.RefreshWorldState();
-                _activeZone.SetInputActive(true);
+                if (!triggeredBeat)
+                {
+                    _activeZone.SetInputActive(true);
+                }
+            }
+        }
+
+        if (_activeCombatArena is not null &&
+            GodotObject.IsInstanceValid(_activeCombatArena) &&
+            _activeCombatArena.IsEncounterActive)
+        {
+            bool loomOpen = _activeCombatArena.AspectLoomModal is not null &&
+                            GodotObject.IsInstanceValid(_activeCombatArena.AspectLoomModal) &&
+                            _activeCombatArena.AspectLoomModal.IsOpen;
+            bool overlayOpen = _activeOverlay is not null && GodotObject.IsInstanceValid(_activeOverlay);
+            _activeCombatArena.Hud?.SetExternalModalOpen(isOpen || loomOpen || overlayOpen);
+            if (!isOpen)
+            {
+                _activeCombatArena.ApplyDebugRefresh();
+                if (overlayOpen)
+                {
+                    _activeCombatArena.Hud?.SetExternalModalOpen(true);
+                }
+                else if (loomOpen)
+                {
+                    _activeCombatArena.AspectLoomModal!.EnsureFocusInsideModal();
+                }
+                else
+                {
+                    _activeCombatArena.Hud?.GrabDefaultCommandFocus();
+                }
             }
         }
     }
 
     private void OnDebugStateMutated()
     {
+        CloseActiveStoryBeatIfStale();
+
         if (_activeCombatArena is not null && GodotObject.IsInstanceValid(_activeCombatArena) && _activeCombatArena.IsEncounterActive)
         {
             _activeCombatArena.ApplyDebugRefresh();
@@ -893,30 +1384,12 @@ public partial class MainController : Node
     }
 
     // =========================================================================
-    // Headless --smoke-test Entry Point
+    // Headless --smoke-test & --e2e-probe Entry Points
     // =========================================================================
 
-    private static bool HasSmokeTestFlag()
+    private void QuitWithHeadlessError(int exitCode)
     {
-        string[] userArgs = OS.GetCmdlineUserArgs();
-        for (int i = 0; i < userArgs.Length; i++)
-        {
-            if (string.Equals(userArgs[i], "--smoke-test", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        string[] allArgs = OS.GetCmdlineArgs();
-        for (int i = 0; i < allArgs.Length; i++)
-        {
-            if (string.Equals(allArgs[i], "--smoke-test", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        GetTree().Quit(exitCode);
     }
 
     private void BeginHeadlessSmokeTest()
@@ -926,7 +1399,17 @@ public partial class MainController : Node
             Name = "HeadlessSmokeTest"
         };
         AddChild(runner);
-        runner.StartSmokeTest(this);
+        runner.StartSmokeTest(this, _cliOptions.SmokeSuite);
+    }
+
+    private void BeginHeadlessE2eProbe()
+    {
+        var runner = new HeadlessE2eProbeRunner
+        {
+            Name = "HeadlessE2eProbeRunner"
+        };
+        AddChild(runner);
+        runner.StartProbe(this, _cliOptions.ProbeScenario, _cliOptions.ProbeOutPath);
     }
 
     private static StyleBoxFlat CreateToastStyle() => new()

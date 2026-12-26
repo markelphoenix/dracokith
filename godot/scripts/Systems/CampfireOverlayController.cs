@@ -11,9 +11,9 @@ namespace Dracokith.Systems;
 
 /// <summary>
 /// Diegetic Campfire Sanctuary overlay (<c>overlayId = "campfire"</c>):
-/// 6-hero hearth portrait circle, Strain Grounding &amp; Rest ritual (clearly noting KO Exhaustion
-/// requires Sanctuary/Inn Rest), reactive Campfire Banter, all 5 Companion Bond Vignettes,
-/// Campfire Cooking (4 meals), Aspect Loom Codex previewer, and 1-click Haven Beacon / Codex / Map shortcuts.
+/// dynamic 1..6 recruited hero hearth circle, Strain Grounding &amp; Rest ritual (clearly noting KO Exhaustion
+/// requires Sanctuary/Inn Rest), out-of-combat Party Formation &amp; Front/Back Row Editor, recruited-party
+/// Campfire Banter &amp; Bond Vignettes, Campfire Cooking, Aspect Loom Codex previewer, and progressive shortcuts.
 /// </summary>
 public partial class CampfireOverlayController : OverlayBase
 {
@@ -50,6 +50,11 @@ public partial class CampfireOverlayController : OverlayBase
 
     // Main workspace tabs
     private TabContainer _tabs = null!;
+    private int _bondsTabIndex;
+    private int _formationTabIndex;
+    private int _cookingTabIndex;
+    private int _loomTabIndex;
+    private PartyFormationEditorWidget _formationEditor = null!;
     private VBoxContainer _banterList = null!;
     private VBoxContainer _vignetteList = null!;
     private PanelContainer _activeMealBanner = null!;
@@ -59,7 +64,7 @@ public partial class CampfireOverlayController : OverlayBase
     private string _previewChassisId = "chassis_whelp";
     private string? _previewAffinityId = "affinity_ember";
     private string? _previewCatalystId;
-    private string _previewPartnerId = "hero_lyra";
+    private string? _previewPartnerId;
     private HBoxContainer _chassisRow = null!;
     private HBoxContainer _partnerRow = null!;
     private HBoxContainer _affinityRow = null!;
@@ -69,6 +74,12 @@ public partial class CampfireOverlayController : OverlayBase
     private Label _dragonPreviewStats = null!;
     private Label _dragonPreviewSkills = null!;
     private Label _loomDiscoveryLabel = null!;
+
+    public PartyFormationEditorWidget FormationEditor => _formationEditor;
+
+    public int RenderedHearthHeroCount { get; private set; }
+
+    public int RenderedVignetteCount { get; private set; }
 
     public override void _Process(double delta)
     {
@@ -211,7 +222,7 @@ public partial class CampfireOverlayController : OverlayBase
             12);
         body.AddChild(_hearthExhaustionNotice);
 
-        // 3. TabContainer (Hearth & Bonds | Campfire Cooking | Aspect Loom Codex)
+        // 3. TabContainer (Bonds & Banter | Party & Formation | Campfire Cooking | Aspect Loom Codex)
         _tabs = new TabContainer
         {
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -219,8 +230,13 @@ public partial class CampfireOverlayController : OverlayBase
         };
         body.AddChild(_tabs);
 
+        _bondsTabIndex = _tabs.GetTabCount();
         BuildBondsTab();
+        _formationTabIndex = _tabs.GetTabCount();
+        BuildFormationTab();
+        _cookingTabIndex = _tabs.GetTabCount();
         BuildCookingTab();
+        _loomTabIndex = _tabs.GetTabCount();
         BuildAspectCodexTab();
 
         _tabs.TabChanged += _ =>
@@ -230,6 +246,31 @@ public partial class CampfireOverlayController : OverlayBase
                 PlayMove();
             }
         };
+    }
+
+    private void BuildFormationTab()
+    {
+        var scroll = new ScrollContainer
+        {
+            Name = "Party & Formation",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        _tabs.AddChild(scroll);
+
+        var margin = new MarginContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        margin.AddThemeConstantOverride("margin_left", 8);
+        margin.AddThemeConstantOverride("margin_right", 8);
+        margin.AddThemeConstantOverride("margin_top", 8);
+        margin.AddThemeConstantOverride("margin_bottom", 8);
+        scroll.AddChild(margin);
+
+        _formationEditor = new PartyFormationEditorWidget();
+        margin.AddChild(_formationEditor);
     }
 
     private void BuildBondsTab()
@@ -285,7 +326,7 @@ public partial class CampfireOverlayController : OverlayBase
 
         vignetteCol.AddChild(CreateSectionTitle("Companion Bond Vignettes (Zero Jealousy Lockouts)", UiThemeFactory.AntiqueGoldBright, 16));
         vignetteCol.AddChild(CreateBodyLabel(
-            "Harmonious pro-harem romance across Lyra, Brenna, Juno & Nyssa — plus Torin's loyal Sworn Brotherhood (devoted to Mina at Amberhearth). First viewing grants +15 Bond XP.",
+            "Share the fire with recruited companions to deepen bonds (zero jealousy lockouts). First viewing grants +15 Bond XP.",
             UiThemeFactory.TextMuted,
             12));
 
@@ -366,7 +407,7 @@ public partial class CampfireOverlayController : OverlayBase
         leftCol.AddChild(_chassisRow);
 
         leftCol.AddChild(CreateBodyLabel("Ally-Resonance Hybrid Partner (when Bond Chassis selected):", UiThemeFactory.AntiqueGoldBright, 13));
-        _partnerRow = new HBoxContainer();
+        _partnerRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _partnerRow.AddThemeConstantOverride("separation", 6);
         leftCol.AddChild(_partnerRow);
 
@@ -420,19 +461,39 @@ public partial class CampfireOverlayController : OverlayBase
 
     protected override void OnOverlayOpened(string contextId)
     {
-        if (contextId.Contains("cook", StringComparison.OrdinalIgnoreCase))
+        _formationEditor?.ResetSelection();
+
+        bool hasSession = TryGetSession(out GameSession session);
+        bool hasMultipleHeroes = hasSession && session.State.Party.Heroes.Count >= 2;
+        bool hasCozy = hasSession &&
+                       session.State.Progression.HasFeature(CanonicalFeatureFlags.CozyLoops);
+        bool hasLoom = hasSession &&
+                       session.State.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom);
+
+        if ((contextId.Contains("party", StringComparison.OrdinalIgnoreCase) ||
+             contextId.Contains("formation", StringComparison.OrdinalIgnoreCase) ||
+             contextId.Contains("lineup", StringComparison.OrdinalIgnoreCase)) && hasMultipleHeroes)
         {
-            _tabs.CurrentTab = 1;
+            _tabs.CurrentTab = _formationTabIndex;
         }
-        else if (contextId.Contains("loom", StringComparison.OrdinalIgnoreCase) ||
-                 contextId.Contains("aspect", StringComparison.OrdinalIgnoreCase))
+        else if (contextId.Contains("cook", StringComparison.OrdinalIgnoreCase) && hasCozy)
         {
-            _tabs.CurrentTab = 2;
+            _tabs.CurrentTab = _cookingTabIndex;
+        }
+        else if ((contextId.Contains("loom", StringComparison.OrdinalIgnoreCase) ||
+                  contextId.Contains("aspect", StringComparison.OrdinalIgnoreCase)) && hasLoom)
+        {
+            _tabs.CurrentTab = _loomTabIndex;
         }
         else
         {
-            _tabs.CurrentTab = 0;
+            _tabs.CurrentTab = _bondsTabIndex;
         }
+    }
+
+    protected override void OnOverlayClosing()
+    {
+        _formationEditor?.ResetSelection();
     }
 
     protected override Control? GetInitialFocusControl() => _restButton;
@@ -447,19 +508,45 @@ public partial class CampfireOverlayController : OverlayBase
         BalanceDatabase db = session.Db;
         GameState state = session.State;
 
+        bool hasHaven = state.Progression.HasFeature(CanonicalFeatureFlags.HavenHub);
+        bool hasFastTravel = state.Progression.HasFeature(CanonicalFeatureFlags.FastTravel) &&
+                             StoryProgressionEngine.IsZoneAccessible(state, db, MicroContinentEngine.HavenZoneId);
+        bool hasCozy = state.Progression.HasFeature(CanonicalFeatureFlags.CozyLoops);
+        bool hasLoom = state.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom);
+        bool hasMentors = state.Progression.HasFeature(CanonicalFeatureFlags.MentorsCodex);
+        bool hasCodex = hasMentors || state.Progression.HasFeature(CanonicalFeatureFlags.ScanCodex);
+
         string zoneName = db.Zones.TryGetValue(state.ActiveZoneId, out ZoneDefinition? zone)
             ? zone.Name
             : state.ActiveZoneId;
-        _statusLabel.Text = $"Zone: {zoneName}  |  {state.Zenny} Zenny  |  Haven Ticks: {state.Haven.TotalBattleTicks}";
+        _statusLabel.Text = hasHaven
+            ? $"Zone: {zoneName}  |  {state.Zenny} Zenny  |  Haven Ticks: {state.Haven.TotalBattleTicks}"
+            : $"Zone: {zoneName}  |  {state.Zenny} Zenny";
         _subtitleLabel.Text = $"Alderbrook Sanctuary Hearth — {state.DifficultyPreset} Mode{(state.IsNgPlus ? " (NG+)" : string.Empty)}";
 
         bool inHaven = string.Equals(state.ActiveZoneId, MicroContinentEngine.HavenZoneId, StringComparison.Ordinal);
+        _beaconButton.Visible = hasFastTravel;
         _beaconButton.Text = inHaven
             ? "Camp Fast-Beacon -> Alderbrook Vale"
             : "Haven Fast-Beacon -> Hearthward Haven";
 
+        _codexButton.Visible = hasCodex;
+        _codexButton.Text = hasMentors ? "Skill Codex & Mentors" : "Skill Codex & Gear";
+
+        bool hasFormations = state.Progression.HasFeature(CanonicalFeatureFlags.Formations);
+        bool showFormationTab = state.Party.Heroes.Count >= 2;
+        _tabs.SetTabHidden(_formationTabIndex, !showFormationTab);
+        _tabs.SetTabTitle(_formationTabIndex, hasFormations ? "Party & Formation" : "Party Lineup");
+        _tabs.SetTabHidden(_cookingTabIndex, !hasCozy);
+        _tabs.SetTabHidden(_loomTabIndex, !hasLoom);
+        if (_tabs.CurrentTab >= 0 && _tabs.CurrentTab < _tabs.GetTabCount() && _tabs.IsTabHidden(_tabs.CurrentTab))
+        {
+            _tabs.CurrentTab = _bondsTabIndex;
+        }
+
         RefreshHearthStrip(session);
         RefreshBondsAndBanter(session);
+        _formationEditor.Refresh(session);
         RefreshCookingTab(session);
         RefreshAspectCodexTab(session);
     }
@@ -472,8 +559,13 @@ public partial class CampfireOverlayController : OverlayBase
         ClearChildren(_leftHeroesBox);
         ClearChildren(_rightHeroesBox);
 
+        int count = state.Party.Heroes.Count;
+        RenderedHearthHeroCount = count;
+        int leftCount = count <= 1 ? count : (count + 1) / 2;
+        _rightHeroesBox.Visible = count >= 2;
+
         int totalExhaustion = 0;
-        for (int i = 0; i < state.Party.Heroes.Count; i++)
+        for (int i = 0; i < count; i++)
         {
             HeroRuntimeState hero = state.Party.Heroes[i];
             HeroDefinition def = db.Heroes[hero.HeroId];
@@ -534,7 +626,7 @@ public partial class CampfireOverlayController : OverlayBase
             tagLbl.HorizontalAlignment = HorizontalAlignment.Center;
             v.AddChild(tagLbl);
 
-            if (i < 3)
+            if (i < leftCount)
             {
                 _leftHeroesBox.AddChild(card);
             }
@@ -544,18 +636,31 @@ public partial class CampfireOverlayController : OverlayBase
             }
         }
 
-        int strain = state.Party.DelveLingeringStrain;
-        StrainBand band = CombatDomainHelpers.GetStrainBand(strain);
-        Color bandColor = UiThemeFactory.GetStrainBandColor(band);
-        _hearthStrainLabel.Text = $"Lingering Strain: {strain}% ({band})";
-        _hearthStrainLabel.AddThemeColorOverride("font_color", bandColor);
-        _hearthStrainBar.Value = strain;
-        _hearthStrainBar.AddThemeStyleboxOverride("fill", UiThemeFactory.CreateHudBarStyle(bandColor));
+        bool showStrain = state.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom) ||
+                          state.Party.DelveLingeringStrain > 0;
+        _hearthStrainLabel.Visible = showStrain;
+        _hearthStrainBar.Visible = showStrain;
+        if (showStrain)
+        {
+            int strain = state.Party.DelveLingeringStrain;
+            StrainBand band = CombatDomainHelpers.GetStrainBand(strain);
+            Color bandColor = UiThemeFactory.GetStrainBandColor(band);
+            _hearthStrainLabel.Text = $"Lingering Strain: {strain}% ({band})";
+            _hearthStrainLabel.AddThemeColorOverride("font_color", bandColor);
+            _hearthStrainBar.Value = strain;
+            _hearthStrainBar.AddThemeStyleboxOverride("fill", UiThemeFactory.CreateHudBarStyle(bandColor));
+        }
 
-        MealDefinition? activeMeal = CookingEngine.GetActiveMeal(state, db);
-        _hearthMealLabel.Text = activeMeal is not null
-            ? $"Meal: {activeMeal.Name}"
-            : "Meal: None Active";
+        bool showMeal = state.Progression.HasFeature(CanonicalFeatureFlags.CozyLoops) ||
+                        !string.IsNullOrWhiteSpace(state.Party.ActiveMealId);
+        _hearthMealLabel.Visible = showMeal;
+        if (showMeal)
+        {
+            MealDefinition? activeMeal = CookingEngine.GetActiveMeal(state, db);
+            _hearthMealLabel.Text = activeMeal is not null
+                ? $"Meal: {activeMeal.Name}"
+                : "Meal: None Active";
+        }
 
         _hearthExhaustionNotice.Text = totalExhaustion > 0
             ? $"⚠ Active Party KO Exhaustion ({totalExhaustion} total stack(s)): Campfire Grounding restores HP/AP & purges Strain to 0%, but KO Exhaustion requires Sanctuary Rest at Hearthward Haven / Town Inn!"
@@ -574,70 +679,96 @@ public partial class CampfireOverlayController : OverlayBase
         IReadOnlyList<CampfireBanterDefinition> available = BondEngine.GetAvailableCampfireBanter(state, db, includeTriggered: true);
         var availableIds = new HashSet<string>(available.Select(b => b.Id), StringComparer.Ordinal);
 
-        foreach (CampfireBanterDefinition banter in db.CampfireBanter.Values.OrderBy(b => b.Id, StringComparer.Ordinal))
+        List<CampfireBanterDefinition> recruitedBanters = db.CampfireBanter.Values
+            .Where(b => b.ParticipantHeroIds.All(state.Party.HasHero))
+            .OrderBy(b => b.Id, StringComparer.Ordinal)
+            .ToList();
+
+        if (recruitedBanters.Count == 0)
         {
-            bool isReady = availableIds.Contains(banter.Id);
-            bool alreadySeen = state.WorldSlice.TriggeredBanterIds.Contains(banter.Id);
-
-            PanelContainer card = CreateStyledCard(
-                borderColor: isReady ? UiThemeFactory.AntiqueGold : UiThemeFactory.SlateHover,
-                bgColor: UiThemeFactory.SlateDark,
-                padH: 10,
-                padV: 8);
-            card.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-
-            var row = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-            row.AddThemeConstantOverride("separation", 8);
-            card.AddChild(row);
-
-            var info = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-            info.AddThemeConstantOverride("separation", 2);
-            row.AddChild(info);
-
-            string title = string.IsNullOrWhiteSpace(banter.Title) ? banter.Id : banter.Title;
-            info.AddChild(CreateSectionTitle(title, isReady ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextMuted, 15));
-
-            string participants = string.Join(", ", banter.ParticipantHeroIds.Select(id => ResolveActorDisplayName(db, id).Split(' ')[0]));
-            string condNote = isReady
-                ? (alreadySeen ? $"Viewed • Participants: {participants}" : $"Ready (+5 Bond XP) • {participants}")
-                : $"Condition not yet met ({FormatBanterCondition(banter.TriggerCondition)})";
-            info.AddChild(CreateBodyLabel(condNote, isReady ? UiThemeFactory.ParchmentWarm : UiThemeFactory.TextDisabled, 12));
-
-            string capturedId = banter.Id;
-            var btn = new Button
+            PanelContainer emptyCard = CreateStyledCard(UiThemeFactory.SlateHover, UiThemeFactory.SlateDark, padH: 10, padV: 8);
+            emptyCard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            emptyCard.AddChild(CreateBodyLabel(
+                "Gather more companions across Alderbrook Vale to unlock campfire conversations around the hearth.",
+                UiThemeFactory.TextMuted,
+                12));
+            _banterList.AddChild(emptyCard);
+        }
+        else
+        {
+            foreach (CampfireBanterDefinition banter in recruitedBanters)
             {
-                Text = alreadySeen ? "Replay" : "Listen",
-                Disabled = !isReady,
-                CustomMinimumSize = new Vector2(88, 34),
-                SizeFlagsVertical = SizeFlags.ShrinkCenter
-            };
-            btn.Pressed += () =>
-            {
-                PlayConfirm();
-                CloseOverlay();
-                GameSession.Instance?.RequestOverlay("dialogue", capturedId);
-            };
-            row.AddChild(btn);
+                bool isReady = availableIds.Contains(banter.Id);
+                bool alreadySeen = state.WorldSlice.TriggeredBanterIds.Contains(banter.Id);
 
-            _banterList.AddChild(card);
+                PanelContainer card = CreateStyledCard(
+                    borderColor: isReady ? UiThemeFactory.AntiqueGold : UiThemeFactory.SlateHover,
+                    bgColor: UiThemeFactory.SlateDark,
+                    padH: 10,
+                    padV: 8);
+                card.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+
+                var row = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                row.AddThemeConstantOverride("separation", 8);
+                card.AddChild(row);
+
+                var info = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                info.AddThemeConstantOverride("separation", 2);
+                row.AddChild(info);
+
+                string title = string.IsNullOrWhiteSpace(banter.Title) ? banter.Id : banter.Title;
+                info.AddChild(CreateSectionTitle(title, isReady ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextMuted, 15));
+
+                string participants = string.Join(", ", banter.ParticipantHeroIds.Select(id => ResolveActorDisplayName(db, id).Split(' ')[0]));
+                string condNote = isReady
+                    ? (alreadySeen ? $"Viewed • Participants: {participants}" : $"Ready (+5 Bond XP) • {participants}")
+                    : $"Condition not yet met ({FormatBanterCondition(banter.TriggerCondition)})";
+                info.AddChild(CreateBodyLabel(condNote, isReady ? UiThemeFactory.ParchmentWarm : UiThemeFactory.TextDisabled, 12));
+
+                string capturedId = banter.Id;
+                var btn = new Button
+                {
+                    Text = alreadySeen ? "Replay" : "Listen",
+                    Disabled = !isReady,
+                    CustomMinimumSize = new Vector2(88, 34),
+                    SizeFlagsVertical = SizeFlags.ShrinkCenter
+                };
+                btn.Pressed += () =>
+                {
+                    PlayConfirm();
+                    CloseOverlay();
+                    GameSession.Instance?.RequestOverlay("dialogue", capturedId);
+                };
+                row.AddChild(btn);
+
+                _banterList.AddChild(card);
+            }
         }
 
-        // 5 Authored Bond Vignettes
+        // Recruited Companion Bond Vignettes (strictly filtered via BondEngine.GetAvailableVignettes)
         ClearChildren(_vignetteList);
-        var orderedVignettes = new List<BondVignetteDefinition>();
-        for (int i = 0; i < CanonicalVignetteOrder.Length; i++)
-        {
-            if (db.BondVignettes.TryGetValue(CanonicalVignetteOrder[i], out BondVignetteDefinition? v))
+        List<BondVignetteDefinition> orderedVignettes = BondEngine
+            .GetAvailableVignettes(state, db, hubId: "camp_alder_hearth", includeSeen: true)
+            .OrderBy(v =>
             {
-                orderedVignettes.Add(v);
-            }
-        }
-        foreach (BondVignetteDefinition v in db.BondVignettes.Values.OrderBy(x => x.Id, StringComparer.Ordinal))
+                int idx = Array.IndexOf(CanonicalVignetteOrder, v.Id);
+                return idx >= 0 ? idx : int.MaxValue;
+            })
+            .ThenBy(v => v.Id, StringComparer.Ordinal)
+            .ToList();
+
+        RenderedVignetteCount = orderedVignettes.Count;
+
+        if (orderedVignettes.Count == 0)
         {
-            if (!orderedVignettes.Any(existing => string.Equals(existing.Id, v.Id, StringComparison.Ordinal)))
-            {
-                orderedVignettes.Add(v);
-            }
+            PanelContainer emptyVig = CreateStyledCard(UiThemeFactory.SlateHover, UiThemeFactory.SlateDark, padH: 10, padV: 10);
+            emptyVig.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            emptyVig.AddChild(CreateBodyLabel(
+                "Kael rests alone beside the embers. Recruit companions along Alderbrook Vale to share campfire stories and unlock bond vignettes!",
+                UiThemeFactory.TextMuted,
+                13));
+            _vignetteList.AddChild(emptyVig);
+            return;
         }
 
         for (int i = 0; i < orderedVignettes.Count; i++)
@@ -668,7 +799,9 @@ public partial class CampfireOverlayController : OverlayBase
             topLine.AddThemeConstantOverride("separation", 6);
             info.AddChild(topLine);
 
-            topLine.AddChild(CreateSectionTitle($"{summary.DisplayName} — \"{vig.Title}\"", UiThemeFactory.ParchmentLight, 15));
+            Label vigTitle = CreateSectionTitle($"{summary.DisplayName} — \"{vig.Title}\"", UiThemeFactory.ParchmentLight, 15);
+            vigTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            topLine.AddChild(vigTitle);
             string trackLabel = summary.IsBroBond
                 ? "Sworn Bro-Bond (Mina @ Amberhearth)"
                 : "Harmonious Romance";
@@ -762,7 +895,9 @@ public partial class CampfireOverlayController : OverlayBase
             head.AddThemeConstantOverride("separation", 6);
             v.AddChild(head);
 
-            head.AddChild(CreateSectionTitle(meal.Name, UiThemeFactory.ParchmentLight, 16));
+            Label mealTitle = CreateSectionTitle(meal.Name, UiThemeFactory.ParchmentLight, 16);
+            mealTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            head.AddChild(mealTitle);
             if (isActive)
             {
                 head.AddChild(CreateBadge("ACTIVE", UiThemeFactory.HpGreen, 11));
@@ -796,12 +931,14 @@ public partial class CampfireOverlayController : OverlayBase
                 ingRow.AddChild(CreateBadge(text, enough ? UiThemeFactory.HpGreen : UiThemeFactory.StrainFeral, 12));
             }
 
-            string favNames = string.Join(
-                ", ",
-                meal.FavoriteHeroIds
-                    .Where(id => db.Heroes.TryGetValue(id, out HeroDefinition? h) && (h.Romanceable || h.BroBond))
-                    .Select(id => ResolveActorDisplayName(db, id).Split(' ')[0]));
-            v.AddChild(CreateBodyLabel($"Favorites (+10 Bond XP): {favNames}", new Color("#F7C873"), 12));
+            List<string> recruitedFavs = meal.FavoriteHeroIds
+                .Where(id => state.Party.HasHero(id) && db.Heroes.TryGetValue(id, out HeroDefinition? h) && (h.Romanceable || h.BroBond))
+                .Select(id => ResolveActorDisplayName(db, id).Split(' ')[0])
+                .ToList();
+            string favNote = recruitedFavs.Count > 0
+                ? $"Favorites (+10 Bond XP): {string.Join(", ", recruitedFavs)}"
+                : "Favorites (+10 Bond XP): Recruit more companions to discover favorite meals.";
+            v.AddChild(CreateBodyLabel(favNote, new Color("#F7C873"), 12));
 
             string capturedMealId = meal.Id;
             var cookBtn = new Button
@@ -827,16 +964,55 @@ public partial class CampfireOverlayController : OverlayBase
         _loomDiscoveryLabel.Text =
             $"Unlocked Aspects: {state.Party.UnlockedAspectIds.Count}/{db.AllAspectIds.Count}  |  Discovered Loom Recipes: {state.Party.DiscoveredLoomRecipes.Count}";
 
+        List<AllyHybridDefinition> recruitedHybrids = db.AllyHybrids.Values
+            .Where(h => state.Party.HasHero(h.PartnerHeroId))
+            .OrderBy(h => h.PartnerHeroId, StringComparer.Ordinal)
+            .ToList();
+
+        if (!state.Party.UnlockedAspectIds.Contains(_previewChassisId))
+        {
+            string? firstUnlockedChassis = db.Chassis.Values
+                .OrderBy(c => c.Id, StringComparer.Ordinal)
+                .FirstOrDefault(c => state.Party.UnlockedAspectIds.Contains(c.Id))
+                ?.Id;
+            if (!string.IsNullOrWhiteSpace(firstUnlockedChassis))
+            {
+                _previewChassisId = firstUnlockedChassis;
+            }
+        }
+
+        if (string.Equals(_previewChassisId, AspectLoomEngine.BondChassisId, StringComparison.Ordinal) &&
+            recruitedHybrids.Count == 0)
+        {
+            _previewChassisId = "chassis_whelp";
+        }
+
+        if (_previewPartnerId is null || !recruitedHybrids.Any(h => string.Equals(h.PartnerHeroId, _previewPartnerId, StringComparison.Ordinal)))
+        {
+            _previewPartnerId = recruitedHybrids.Count > 0 ? recruitedHybrids[0].PartnerHeroId : null;
+        }
+
+        if (_previewAffinityId is not null && !state.Party.UnlockedAspectIds.Contains(_previewAffinityId))
+        {
+            _previewAffinityId = null;
+        }
+
+        if (_previewCatalystId is not null && !state.Party.UnlockedAspectIds.Contains(_previewCatalystId))
+        {
+            _previewCatalystId = null;
+        }
+
         ClearChildren(_chassisRow);
         foreach (ChassisDefinition ch in db.Chassis.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
         {
             bool unlocked = state.Party.UnlockedAspectIds.Contains(ch.Id);
+            bool bondBlocked = string.Equals(ch.Id, AspectLoomEngine.BondChassisId, StringComparison.Ordinal) && recruitedHybrids.Count == 0;
             bool selected = string.Equals(_previewChassisId, ch.Id, StringComparison.Ordinal);
             string captured = ch.Id;
             var btn = new Button
             {
                 Text = selected ? $"[●] {ch.Name}" : (unlocked ? ch.Name : $"🔒 {ch.Name}"),
-                Disabled = !unlocked
+                Disabled = !unlocked || bondBlocked
             };
             btn.Pressed += () =>
             {
@@ -849,23 +1025,32 @@ public partial class CampfireOverlayController : OverlayBase
 
         ClearChildren(_partnerRow);
         bool isBond = string.Equals(_previewChassisId, AspectLoomEngine.BondChassisId, StringComparison.Ordinal);
-        foreach (AllyHybridDefinition hyb in db.AllyHybrids.Values.OrderBy(h => h.PartnerHeroId, StringComparer.Ordinal))
+        if (recruitedHybrids.Count == 0)
         {
-            bool selected = string.Equals(_previewPartnerId, hyb.PartnerHeroId, StringComparison.Ordinal);
-            string heroShort = ResolveActorDisplayName(db, hyb.PartnerHeroId).Split(' ')[0];
-            string captured = hyb.PartnerHeroId;
-            var btn = new Button
+            Label partnerHint = CreateBodyLabel("Recruit companions to preview Ally-Resonance Hybrids.", UiThemeFactory.TextMuted, 12);
+            partnerHint.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            _partnerRow.AddChild(partnerHint);
+        }
+        else
+        {
+            foreach (AllyHybridDefinition hyb in recruitedHybrids)
             {
-                Text = selected && isBond ? $"[●] {heroShort}" : heroShort,
-                Disabled = !isBond
-            };
-            btn.Pressed += () =>
-            {
-                PlayMove();
-                _previewPartnerId = captured;
-                RefreshAspectCodexTab(session);
-            };
-            _partnerRow.AddChild(btn);
+                bool selected = string.Equals(_previewPartnerId, hyb.PartnerHeroId, StringComparison.Ordinal);
+                string heroShort = ResolveActorDisplayName(db, hyb.PartnerHeroId).Split(' ')[0];
+                string captured = hyb.PartnerHeroId;
+                var btn = new Button
+                {
+                    Text = selected && isBond ? $"[●] {heroShort}" : heroShort,
+                    Disabled = !isBond
+                };
+                btn.Pressed += () =>
+                {
+                    PlayMove();
+                    _previewPartnerId = captured;
+                    RefreshAspectCodexTab(session);
+                };
+                _partnerRow.AddChild(btn);
+            }
         }
 
         ClearChildren(_affinityRow);
@@ -888,7 +1073,8 @@ public partial class CampfireOverlayController : OverlayBase
             string captured = af.Id;
             var btn = new Button
             {
-                Text = selected ? $"[●] {af.Name}" : (unlocked ? af.Name : $"🔒 {af.Name}")
+                Text = selected ? $"[●] {af.Name}" : (unlocked ? af.Name : $"🔒 {af.Name}"),
+                Disabled = !unlocked
             };
             btn.Pressed += () =>
             {
@@ -919,7 +1105,8 @@ public partial class CampfireOverlayController : OverlayBase
             string captured = cat.Id;
             var btn = new Button
             {
-                Text = selected ? $"[●] {cat.Name}" : (unlocked ? cat.Name : $"🔒 {cat.Name}")
+                Text = selected ? $"[●] {cat.Name}" : (unlocked ? cat.Name : $"🔒 {cat.Name}"),
+                Disabled = !unlocked
             };
             btn.Pressed += () =>
             {

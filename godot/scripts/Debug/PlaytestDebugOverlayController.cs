@@ -1,7 +1,10 @@
 using System.Text;
 using Dracokith.App;
 using Dracokith.Core.Data;
+using Dracokith.Core.MetaLoops;
 using Dracokith.Core.Models;
+using Dracokith.Core.Progression;
+using Dracokith.Core.World;
 using Godot;
 
 namespace Dracokith.Debug;
@@ -36,6 +39,7 @@ public partial class PlaytestDebugOverlayController : Control
     private readonly Dictionary<string, Label> _slotStatusLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<DifficultyPreset, Button> _difficultyButtons = new();
     private readonly Dictionary<int, Button> _speedButtons = new();
+    private readonly Dictionary<int, Button> _stageButtons = new();
 
     private bool _uiBuilt;
     private bool _signalsConnected;
@@ -46,12 +50,16 @@ public partial class PlaytestDebugOverlayController : Control
     private Label _snapshotFeedbackLabel = null!;
     private Label _telemetryMetricsLabel = null!;
     private RichTextLabel _telemetryLogLabel = null!;
+    private ProgressBar _qaProgressBar = null!;
+    private Label _qaProgressLabel = null!;
+    private VBoxContainer _qaChecklistBox = null!;
     private CheckButton _ambushExCheck = null!;
     private CheckButton _neutralRngCheck = null!;
     private CheckButton _exactMathLogCheck = null!;
     private CheckButton _ngPlusCheck = null!;
     private LineEdit _customSlotInput = null!;
     private Button _closeButton = null!;
+    private Control? _previousFocusOwner;
 
     public bool IsOpen => Visible;
 
@@ -79,7 +87,13 @@ public partial class PlaytestDebugOverlayController : Control
         if (@event.IsActionPressed(GameSession.InputActions.Cancel))
         {
             CloseDrawer();
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        if (@event is InputEventKey or InputEventJoypadButton or InputEventJoypadMotion or InputEventAction)
+        {
+            GetViewport()?.SetInputAsHandled();
         }
     }
 
@@ -89,6 +103,14 @@ public partial class PlaytestDebugOverlayController : Control
         {
             BuildUi();
         }
+
+        Control? priorFocus = GetViewport()?.GuiGetFocusOwner();
+        _previousFocusOwner = priorFocus is not null &&
+                              GodotObject.IsInstanceValid(priorFocus) &&
+                              !ReferenceEquals(priorFocus, this) &&
+                              !IsAncestorOf(priorFocus)
+            ? priorFocus
+            : null;
 
         ConnectSessionSignals();
         Visible = true;
@@ -109,9 +131,43 @@ public partial class PlaytestDebugOverlayController : Control
             return;
         }
 
+        Control? focusToRestore = _previousFocusOwner;
+        _previousFocusOwner = null;
+
         Visible = false;
         ProceduralAudioEngine.Instance?.PlayUiCancel();
         EmitSignal(SignalName.DebugOverlayToggled, false);
+
+        if (focusToRestore is not null &&
+            GodotObject.IsInstanceValid(focusToRestore) &&
+            focusToRestore.IsInsideTree() &&
+            focusToRestore.IsVisibleInTree() &&
+            focusToRestore.FocusMode != FocusModeEnum.None &&
+            focusToRestore is not BaseButton { Disabled: true })
+        {
+            Control? currentFocus = GetViewport()?.GuiGetFocusOwner();
+            if (currentFocus is null ||
+                !GodotObject.IsInstanceValid(currentFocus) ||
+                !currentFocus.IsVisibleInTree() ||
+                currentFocus is BaseButton { Disabled: true } ||
+                ReferenceEquals(currentFocus, this) ||
+                IsAncestorOf(currentFocus))
+            {
+                focusToRestore.GrabFocus();
+            }
+        }
+
+        if (GetTree()?.CurrentScene is MainController main)
+        {
+            if (main.ActiveOverlay is { } activeOverlay && GodotObject.IsInstanceValid(activeOverlay))
+            {
+                activeOverlay.EnsureFocusInsideOverlay();
+            }
+            else if (main.IsTitleScreenOpen && GodotObject.IsInstanceValid(main.TitleScreen))
+            {
+                main.TitleScreen.EnsureFocusInsideTitleScreen();
+            }
+        }
     }
 
     public void ToggleDrawer()
@@ -146,7 +202,8 @@ public partial class PlaytestDebugOverlayController : Control
             : 10;
 
         _headerStatusLabel.Text =
-            $"{modeTag}  |  Diff: {state.DifficultyPreset}  |  Strain: {shownStrain}% ({band})  |  " +
+            $"{modeTag}  |  {state.Progression.StartMode} S{state.Progression.CurrentStoryStage} ({state.Party.Heroes.Count}/6)  |  " +
+            $"Diff: {state.DifficultyPreset}  |  Strain: {shownStrain}% ({band})  |  " +
             $"Lv {avgLv}  |  {state.Zenny}z  |  Ticks: {state.Haven.TotalBattleTicks}  |  " +
             $"Speed: {session.CombatSpeedMultiplier}x  |  NG+: {(state.IsNgPlus ? "ON" : "OFF")}";
 
@@ -160,12 +217,18 @@ public partial class PlaytestDebugOverlayController : Control
             kvp.Value.SetPressedNoSignal(kvp.Key == session.CombatSpeedMultiplier);
         }
 
+        foreach (KeyValuePair<int, Button> kvp in _stageButtons)
+        {
+            kvp.Value.SetPressedNoSignal(kvp.Key <= state.Progression.CurrentStoryStage);
+        }
+
         _neutralRngCheck.SetPressedNoSignal(state.UseNeutralRng);
         _exactMathLogCheck.SetPressedNoSignal(state.ShowExactMathLog);
         _ngPlusCheck.SetPressedNoSignal(state.IsNgPlus);
 
         RefreshSnapshotStatuses();
         RefreshTelemetryView();
+        RefreshQaChecklist();
     }
 
     /// <summary>
@@ -211,6 +274,36 @@ public partial class PlaytestDebugOverlayController : Control
         EmitSignal(SignalName.DebugStateMutated);
         RefreshAll();
         return (ok, msg);
+    }
+
+    public int TriggerAdvanceToStoryStage(int targetStageIndex)
+    {
+        int resultingStage = 0;
+        Mutate(() => resultingStage = GameSession.Instance.DebugAdvanceToStoryStage(targetStageIndex));
+        return resultingStage;
+    }
+
+    public void TriggerUnlockFullSandbox()
+    {
+        Mutate(() => GameSession.Instance.DebugUnlockFullSandbox());
+        if (GetTree()?.CurrentScene is MainController main)
+        {
+            main.DismissActiveStoryBeatOverlay();
+        }
+    }
+
+    public int TriggerRecruitAllHeroes()
+    {
+        int recruited = 0;
+        Mutate(() => recruited = GameSession.Instance.DebugRecruitAllHeroes());
+        return recruited;
+    }
+
+    public int TriggerUnlockAllFeatures()
+    {
+        int unlocked = 0;
+        Mutate(() => unlocked = GameSession.Instance.DebugUnlockAllFeatures());
+        return unlocked;
     }
 
     private void ConnectSessionSignals()
@@ -335,6 +428,7 @@ public partial class PlaytestDebugOverlayController : Control
         tabs.AddChild(BuildStrainAndTuningTab());
         tabs.AddChild(BuildUnlocksAndSnapshotsTab());
         tabs.AddChild(BuildTelemetryTab());
+        tabs.AddChild(BuildQaChecklistTab());
     }
 
     private Control BuildWarpAndCombatTab()
@@ -353,6 +447,39 @@ public partial class PlaytestDebugOverlayController : Control
         vbox.AddThemeConstantOverride("separation", 12);
         scroll.AddChild(vbox);
 
+        vbox.AddChild(CreateSectionTitle("STORY STAGE & SANDBOX PRESETS (IDEMPOTENT 1-CLICK JUMP)"));
+
+        var stageGrid = new GridContainer { Columns = 3 };
+        stageGrid.AddThemeConstantOverride("h_separation", 8);
+        stageGrid.AddThemeConstantOverride("v_separation", 6);
+        vbox.AddChild(stageGrid);
+
+        AddStageButton(stageGrid, 0, "BtnDebugStage0", "Stage 0: Solo Kael");
+        AddStageButton(stageGrid, 1, "BtnDebugStage1", "Stage 1: +Torin");
+        AddStageButton(stageGrid, 2, "BtnDebugStage2", "Stage 2: +Lyra (Loom)");
+        AddStageButton(stageGrid, 3, "BtnDebugStage3", "Stage 3: +Brenna (3+1)");
+        AddStageButton(stageGrid, 4, "BtnDebugStage4", "Stage 4: +Juno (Cozy)");
+        AddStageButton(stageGrid, 5, "BtnDebugStage5", "Stage 5: +Nyssa (3+3)");
+
+        var presetRow = new HBoxContainer();
+        presetRow.AddThemeConstantOverride("separation", 8);
+        vbox.AddChild(presetRow);
+
+        AddNamedActionButton(presetRow, "BtnDebugUnlockFullSandbox", "Unlock Full 6-Hero Sandbox", TriggerUnlockFullSandbox);
+        AddNamedActionButton(presetRow, "BtnDebugRecruitAllHeroes", "Recruit All 6 Heroes", () => TriggerRecruitAllHeroes());
+        AddNamedActionButton(presetRow, "BtnDebugUnlockAllFeatures", "Unlock All 13 Features", () => TriggerUnlockAllFeatures());
+        AddNamedActionButton(presetRow, "BtnDebugResetCampaignStage0", "Reset to Stage 0 Campaign", () =>
+        {
+            _previousFocusOwner = null;
+            GameSession session = GameSession.Instance;
+            DifficultyPreset diff = session.State.DifficultyPreset;
+            bool ngPlus = session.State.IsNgPlus;
+            session.StartNewGame(diff, ngPlus, startMode: GameStartMode.StoryCampaign);
+            session.RequestZoneTransition("zone_pastoral_valley", "default");
+            CloseDrawer();
+        });
+
+        vbox.AddChild(new HSeparator());
         vbox.AddChild(CreateSectionTitle("INSTANT ZONE & LANDMARK WARPS (1-CLICK TELEPORT)"));
 
         var warpGrid = new GridContainer { Columns = 4 };
@@ -401,6 +528,7 @@ public partial class PlaytestDebugOverlayController : Control
         AddActionButton(combatGrid, "Practice Golem (Direct Combat)", () => LaunchCombatAndClose("pack_haven_golem", "neutral"));
         AddActionButton(combatGrid, "Practice Golem: Flat Barrier 100", () => LaunchCombatAndClose("pack_haven_golem", "flat_barrier_100"));
         AddActionButton(combatGrid, "3-Boss Rush Gauntlet (Direct Combat)", () => LaunchBossRushAndClose());
+        AddNamedActionButton(combatGrid, "BtnDebugBattleValleyScout", "Valley Intro Scout (pack_valley_scout)", () => LaunchCombatAndClose("pack_valley_scout"));
         AddActionButton(combatGrid, "Valley Boars (pack_valley_boars)", () => LaunchCombatAndClose("pack_valley_boars"));
         AddActionButton(combatGrid, "Valley Weak Hoppers (pack_valley_weak)", () => LaunchCombatAndClose("pack_valley_weak"));
         AddActionButton(combatGrid, "Ruins Sentinels (pack_ruins_sentinels)", () => LaunchCombatAndClose("pack_ruins_sentinels"));
@@ -563,7 +691,7 @@ public partial class PlaytestDebugOverlayController : Control
         AddActionButton(levelAndMasterRow, "Set Party Lv 10", () => Mutate(() => GameSession.Instance.DebugSetPartyLevel(10)));
         AddActionButton(levelAndMasterRow, "Set Party Lv 15", () => Mutate(() => GameSession.Instance.DebugSetPartyLevel(15)));
         AddActionButton(levelAndMasterRow, "Set Party Lv 20", () => Mutate(() => GameSession.Instance.DebugSetPartyLevel(20)));
-        AddActionButton(levelAndMasterRow, "UNLOCK ALL SLICE CONTENT", () => Mutate(() => GameSession.Instance.DebugUnlockAllVerticalSliceContent()));
+        AddActionButton(levelAndMasterRow, "UNLOCK ALL SLICE CONTENT", TriggerUnlockFullSandbox);
 
         vbox.AddChild(new HSeparator());
         vbox.AddChild(CreateSectionTitle("LIVE EXTERNAL JSON HOT-RELOAD (data/*.json)"));
@@ -731,6 +859,164 @@ public partial class PlaytestDebugOverlayController : Control
         return root;
     }
 
+    private Control BuildQaChecklistTab()
+    {
+        var root = new VBoxContainer
+        {
+            Name = "5. QA Checklist",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        root.AddThemeConstantOverride("separation", 8);
+
+        root.AddChild(CreateSectionTitle("VERTICAL SLICE QA COMPLETION CHECKLIST (DEV / PLAYTEST TRACKER)"));
+
+        _qaProgressLabel = new Label
+        {
+            Text = "QA Milestones: 0/11 (0%)"
+        };
+        _qaProgressLabel.AddThemeFontSizeOverride("font_size", 13);
+        _qaProgressLabel.AddThemeColorOverride("font_color", UiThemeFactory.DraconicAzure);
+        root.AddChild(_qaProgressLabel);
+
+        _qaProgressBar = new ProgressBar
+        {
+            MinValue = 0,
+            MaxValue = 11,
+            Value = 0,
+            ShowPercentage = false,
+            CustomMinimumSize = new Vector2(0, 14)
+        };
+        root.AddChild(_qaProgressBar);
+
+        var scroll = new ScrollContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        root.AddChild(scroll);
+
+        _qaChecklistBox = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _qaChecklistBox.AddThemeConstantOverride("separation", 6);
+        scroll.AddChild(_qaChecklistBox);
+
+        return root;
+    }
+
+    private void RefreshQaChecklist()
+    {
+        if (!GodotObject.IsInstanceValid(_qaChecklistBox) || GameSession.Instance is not { IsInitialized: true } session)
+        {
+            return;
+        }
+
+        BalanceDatabase db = session.Db;
+        GameState state = session.State;
+
+        int beatsDone = state.Progression.StartMode == GameStartMode.VerticalSliceSandbox
+            ? db.OrderedStoryBeats.Count
+            : state.Progression.CompletedStoryBeatIds.Count;
+        int beatsTotal = db.OrderedStoryBeats.Count;
+
+        int valleyObsTotal = db.FieldObstacles.Values.Count(o => string.Equals(o.ZoneId, MicroContinentEngine.ValleyZoneId, StringComparison.Ordinal));
+        int valleyObsDone = db.FieldObstacles.Values.Count(o => string.Equals(o.ZoneId, MicroContinentEngine.ValleyZoneId, StringComparison.Ordinal) &&
+                                                                state.WorldSlice.ClearedObstacleIds.Contains(o.Id));
+
+        bool shrineDone = state.WorldSlice.LootedShrineIds.Contains("shrine_stone_bastion");
+        int fishCaught = state.Fishing.CaughtSpeciesIds.Count;
+        int fishTotal = db.FishSpecies.Count;
+        int mealsCooked = state.Mentors.UniqueMealsCooked.Count;
+        int mealsTotal = db.Meals.Count;
+        int vignettesSeen = state.Bonds.SeenVignetteIds.Count;
+        int vignettesTotal = db.BondVignettes.Count;
+        int havenTier2 = HavenEngine.CountPlotsAtTierOrHigher(state, db, 2);
+        int havenTotal = db.HavenPlots.Count;
+
+        int ruinsPuzzlesTotal = db.FieldObstacles.Values.Count(o => string.Equals(o.ZoneId, MicroContinentEngine.RuinsZoneId, StringComparison.Ordinal));
+        int ruinsPuzzlesDone = db.FieldObstacles.Values.Count(o => string.Equals(o.ZoneId, MicroContinentEngine.RuinsZoneId, StringComparison.Ordinal) &&
+                                                                   state.WorldSlice.ClearedObstacleIds.Contains(o.Id));
+
+        string[] bossPacks = ["pack_boss_swarm", "pack_boss_warden", "pack_boss_duelist"];
+        int bossesDone = bossPacks.Count(p => state.WorldSlice.DefeatedPackIds.Contains(p));
+
+        bool moralDone = state.WorldSlice.MoralChoicesByNode.ContainsKey("choice_reliquary_seal");
+        EndingSummary ending = session.EvaluateEndingSummary();
+        bool ngVaultViewed = state.WorldSlice.NgPlusVaultViewed;
+        bool ngUnlocked = state.IsNgPlus || state.WorldSlice.NgPlusVaultUnlocked;
+
+        (string Title, string Detail, bool Done)[] items =
+        [
+            ("Organic Campaign Beats", $"{beatsDone}/{beatsTotal} beats • Party {state.Party.Heroes.Count}/{db.Heroes.Count} • {state.Progression.StartMode}", beatsDone >= beatsTotal && beatsTotal > 0),
+            ("Valley 6-Hero Field Verbs", $"{valleyObsDone}/{valleyObsTotal} obstacles cleared", valleyObsDone >= valleyObsTotal && valleyObsTotal > 0),
+            ("Hidden Aspect Shrine", shrineDone ? "Monolith of Anchor & Stone awakened!" : "Undiscovered (Stone + Anchor)", shrineDone),
+            ("Rhythm Fishing & Stamp Card", $"{fishCaught}/{fishTotal} species • {state.Fishing.StampCardBoxes}/6 stamps", fishCaught >= 3),
+            ("Campfire Cooking", $"{mealsCooked}/{mealsTotal} unique meals cooked", mealsCooked >= 2),
+            ("Companion Bond Vignettes", $"{vignettesSeen}/{vignettesTotal} seen • {BondEngine.CountRomanceCompanionsAtRank(state, db, 2)}/4 Romance R2+", vignettesSeen >= vignettesTotal && vignettesTotal > 0),
+            ("Hearthward Haven Plots", $"{havenTier2}/{havenTotal} plots Tier 2 • {state.Haven.TotalBattleTicks} ticks", havenTier2 >= 2),
+            ("Sunken Reliquary Puzzles", $"{ruinsPuzzlesDone}/{ruinsPuzzlesTotal} puzzles solved", ruinsPuzzlesDone >= ruinsPuzzlesTotal && ruinsPuzzlesTotal > 0),
+            ("3 Contrasting Ruins Bosses", $"{bossesDone}/3 defeated (Swarm / Warden / Arbiter)", bossesDone >= 3),
+            ("Stasis Cradle Moral Choice", moralDone ? ending.PrimaryEndingTitle : "Awaiting choice in Inner Sanctum", moralDone),
+            ("NG+ Solvayne Perspective Vault", ngVaultViewed ? "Archon Solvayne's Log 01 Viewed!" : (ngUnlocked ? "Unsealed — Ready in Ruins!" : "Sealed (Playthrough 1)"), ngVaultViewed)
+        ];
+
+        int completedCount = items.Count(x => x.Done);
+        _qaProgressBar.MaxValue = items.Length;
+        _qaProgressBar.Value = completedCount;
+        int pct = (int)Math.Round((completedCount / (double)items.Length) * 100.0);
+        _qaProgressLabel.Text = $"QA Milestones: {completedCount}/{items.Length} ({pct}%)";
+
+        for (int i = _qaChecklistBox.GetChildCount() - 1; i >= 0; i--)
+        {
+            Node child = _qaChecklistBox.GetChild(i);
+            _qaChecklistBox.RemoveChild(child);
+            child.QueueFree();
+        }
+
+        foreach ((string title, string detail, bool done) in items)
+        {
+            var rowPanel = new PanelContainer
+            {
+                SizeFlagsHorizontal = SizeFlags.ExpandFill
+            };
+            rowPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = new Color("#111722", 0.94f),
+                BorderColor = done ? UiThemeFactory.HpGreen : UiThemeFactory.SlateHover,
+                BorderWidthLeft = 2,
+                BorderWidthRight = 1,
+                BorderWidthTop = 1,
+                BorderWidthBottom = 1,
+                CornerRadiusTopLeft = 4,
+                CornerRadiusTopRight = 4,
+                CornerRadiusBottomLeft = 4,
+                CornerRadiusBottomRight = 4,
+                ContentMarginLeft = 10,
+                ContentMarginRight = 10,
+                ContentMarginTop = 5,
+                ContentMarginBottom = 5
+            });
+
+            var rowVBox = new VBoxContainer();
+            rowVBox.AddThemeConstantOverride("separation", 1);
+            rowPanel.AddChild(rowVBox);
+
+            var titleLbl = new Label { Text = $"{(done ? "✓" : "○")} {title}" };
+            titleLbl.AddThemeFontSizeOverride("font_size", 13);
+            titleLbl.AddThemeColorOverride("font_color", done ? UiThemeFactory.HpGreen : UiThemeFactory.ParchmentLight);
+            rowVBox.AddChild(titleLbl);
+
+            var detailLbl = new Label { Text = detail };
+            detailLbl.AddThemeFontSizeOverride("font_size", 11);
+            detailLbl.AddThemeColorOverride("font_color", done ? UiThemeFactory.ParchmentWarm : UiThemeFactory.TextMuted);
+            rowVBox.AddChild(detailLbl);
+
+            _qaChecklistBox.AddChild(rowPanel);
+        }
+    }
+
     private void SetTelemetryFilter(TelemetryFilterMode mode)
     {
         _telemetryFilter = mode;
@@ -876,32 +1162,36 @@ public partial class PlaytestDebugOverlayController : Control
 
     private void WarpAndClose(string zoneOrLandmarkId)
     {
+        _previousFocusOwner = null;
         ProceduralAudioEngine.Instance?.PlayUiConfirm();
-        CloseDrawer();
         GameSession.Instance.DebugWarpToPoint(zoneOrLandmarkId);
+        CloseDrawer();
     }
 
     private void LaunchCombatAndClose(string encounterPackId, string practiceGolemMode = "")
     {
         bool ambushEx = GodotObject.IsInstanceValid(_ambushExCheck) && _ambushExCheck.ButtonPressed;
+        _previousFocusOwner = null;
         ProceduralAudioEngine.Instance?.PlayUiConfirm();
-        CloseDrawer();
         GameSession.Instance.RequestBattle(encounterPackId, ambushEx, practiceGolemMode);
+        CloseDrawer();
     }
 
     private void LaunchBossRushAndClose()
     {
         bool ambushEx = GodotObject.IsInstanceValid(_ambushExCheck) && _ambushExCheck.ButtonPressed;
+        _previousFocusOwner = null;
         ProceduralAudioEngine.Instance?.PlayUiConfirm();
-        CloseDrawer();
         EmitSignal(SignalName.DebugBossRushRequested, ambushEx);
+        CloseDrawer();
     }
 
     private void OpenOverlayAndClose(string overlayId, string contextId)
     {
+        _previousFocusOwner = null;
         ProceduralAudioEngine.Instance?.PlayUiConfirm();
-        CloseDrawer();
         GameSession.Instance.RequestOverlay(overlayId, contextId);
+        CloseDrawer();
     }
 
     private void Mutate(Action action)
@@ -910,7 +1200,11 @@ public partial class PlaytestDebugOverlayController : Control
         action();
         if (GameSession.Instance.ActiveCombat is not null)
         {
-            GameSession.Instance.ActiveCombat.DifficultyPreset = GameSession.Instance.State.DifficultyPreset;
+            GameState st = GameSession.Instance.State;
+            GameSession.Instance.ActiveCombat.DifficultyPreset = st.DifficultyPreset;
+            GameSession.Instance.ActiveCombat.AllowReserveLanes = st.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes);
+            GameSession.Instance.ActiveCombat.AllowElementalCombos = st.Progression.HasFeature(CanonicalFeatureFlags.ElementalCombos);
+            GameSession.Instance.ActiveCombat.AllowKithResonance = st.Progression.HasFeature(CanonicalFeatureFlags.KithResonance);
         }
 
         EmitSignal(SignalName.DebugStateMutated);
@@ -926,6 +1220,32 @@ public partial class PlaytestDebugOverlayController : Control
         };
         btn.Pressed += onPressed;
         parent.AddChild(btn);
+    }
+
+    private void AddNamedActionButton(Control parent, string controlName, string text, Action onPressed)
+    {
+        var btn = new Button
+        {
+            Name = controlName,
+            Text = text,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        btn.Pressed += onPressed;
+        parent.AddChild(btn);
+    }
+
+    private void AddStageButton(Control parent, int stageIndex, string controlName, string text)
+    {
+        var btn = new Button
+        {
+            Name = controlName,
+            Text = text,
+            ToggleMode = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        btn.Pressed += () => TriggerAdvanceToStoryStage(stageIndex);
+        parent.AddChild(btn);
+        _stageButtons[stageIndex] = btn;
     }
 
     private void AddDifficultyButton(Control parent, DifficultyPreset preset, string label)

@@ -75,10 +75,12 @@ public partial class HavenOverlayController : OverlayBase
         topStrip.AddThemeConstantOverride("separation", 10);
         body.AddChild(topStrip);
 
-        topStrip.AddChild(CreateBodyLabel(
+        Label restNotice = CreateBodyLabel(
             "Hearthward Haven Sanctuary Rest cures KO Exhaustion trauma stacks (-10% MaxHP/stack), restores 100% HP/AP, and grounds Strain to 0%.",
             UiThemeFactory.ParchmentWarm,
-            13));
+            13);
+        restNotice.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        topStrip.AddChild(restNotice);
 
         _sanctuaryRestBtn = new Button
         {
@@ -470,7 +472,9 @@ public partial class HavenOverlayController : OverlayBase
             head.AddThemeConstantOverride("separation", 6);
             v.AddChild(head);
 
-            head.AddChild(CreateSectionTitle(plot.Name, UiThemeFactory.ParchmentLight, 15));
+            Label plotNameLbl = CreateSectionTitle(plot.Name, UiThemeFactory.ParchmentLight, 15);
+            plotNameLbl.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            head.AddChild(plotNameLbl);
             head.AddChild(CreateBadge($"Tier {tier}/{plot.MaxTier}", tier >= plot.MaxTier ? UiThemeFactory.HpGreen : UiThemeFactory.AntiqueGold, 11));
 
             v.AddChild(CreateBodyLabel(plot.Description ?? string.Empty, UiThemeFactory.TextMuted, 12));
@@ -858,7 +862,9 @@ public partial class HavenOverlayController : OverlayBase
             var head = new HBoxContainer();
             head.AddThemeConstantOverride("separation", 6);
             v.AddChild(head);
-            head.AddChild(CreateSectionTitle(challenge.Name, unlocked ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextDisabled, 16));
+            Label challengeTitle = CreateSectionTitle(challenge.Name, unlocked ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextDisabled, 16);
+            challengeTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            head.AddChild(challengeTitle);
             if (cleared)
             {
                 head.AddChild(CreateBadge("CLEARED", UiThemeFactory.HpGreen, 11));
@@ -934,6 +940,18 @@ public partial class HavenOverlayController : OverlayBase
             ? $"Respec Shrine Tier 2 ACTIVE!  •  Recalibration Fee: {costNote}"
             : $"Respec Shrine Tier 1 — Upgrade plot_respec_shrine to Tier 2 to unlock Growth Recalibration ({costNote}).";
         _respecShrineStatusLabel.AddThemeColorOverride("font_color", shrineTier >= 2 ? UiThemeFactory.HpGreen : UiThemeFactory.StrainOverdrive);
+
+        if (state.Party.GetHero(_selectedRespecHeroId) is null && state.Party.Heroes.Count > 0)
+        {
+            _selectedRespecHeroId = state.Party.Heroes[0].HeroId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_selectedRespecMentorId) &&
+            (!db.Mentors.ContainsKey(_selectedRespecMentorId) ||
+             !MentorEngine.IsMentorUnlocked(state, _selectedRespecMentorId)))
+        {
+            _selectedRespecMentorId = null;
+        }
 
         // Hero selector buttons
         ClearChildren(_respecHeroRow);

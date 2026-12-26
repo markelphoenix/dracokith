@@ -22,7 +22,8 @@ public enum InteractableKind
     MoralChoice,
     NgPlusVault,
     ZoneGate,
-    WorldMapBoard
+    WorldMapBoard,
+    CompanionRecruitNpc
 }
 
 /// <summary>
@@ -41,6 +42,7 @@ public partial class InteractableNode3D : Node3D
     private bool _isHighlighted;
     private Color _baseAccentColor = UiThemeFactory.AntiqueGold;
     private Vector2 _billboardSize = new(1.35f, 1.35f);
+    private string _defaultActionLabel = "Interact";
 
     public string InteractableId { get; private set; } = string.Empty;
 
@@ -83,7 +85,8 @@ public partial class InteractableNode3D : Node3D
         InteractableId = interactableId;
         Kind = kind;
         DisplayTitle = displayTitle;
-        ActionLabel = actionLabel;
+        _defaultActionLabel = string.IsNullOrWhiteSpace(actionLabel) ? "Interact" : actionLabel;
+        ActionLabel = _defaultActionLabel;
         HeroVerbHint = heroVerbHint;
         RequiredVerbId = requiredVerbId;
         InteractionRadius = interactionRadius;
@@ -131,6 +134,11 @@ public partial class InteractableNode3D : Node3D
             float bob = Mathf.Sin(_pulseTime * 2.4f) * 0.08f;
             _billboardMesh.Position = new Vector3(0.0f, (_billboardSize.Y * 0.5f) + 0.10f + bob, 0.0f);
         }
+        else if (_billboardMesh is not null && Kind == InteractableKind.CompanionRecruitNpc)
+        {
+            float bob = Mathf.Sin(_pulseTime * 3.0f) * 0.05f;
+            _billboardMesh.Position = new Vector3(0.0f, (_billboardSize.Y * 0.5f) + 0.04f + bob, 0.0f);
+        }
     }
 
     public void SetHighlighted(bool highlighted)
@@ -157,10 +165,9 @@ public partial class InteractableNode3D : Node3D
         IsResolved = resolved;
         IsEnabled = !resolved || keepInteractable;
 
-        if (!string.IsNullOrWhiteSpace(resolvedActionLabel))
-        {
-            ActionLabel = resolvedActionLabel;
-        }
+        ActionLabel = resolved
+            ? (!string.IsNullOrWhiteSpace(resolvedActionLabel) ? resolvedActionLabel : _defaultActionLabel)
+            : _defaultActionLabel;
 
         if (_billboardMat is not null)
         {
@@ -223,7 +230,12 @@ public partial class InteractableNode3D : Node3D
     {
         if (!string.IsNullOrWhiteSpace(HeroVerbHint))
         {
-            return $"[E] {ActionLabel}: {DisplayTitle}  •  Auto-Step: {HeroVerbHint}";
+            bool isAutoStepVerb = Kind is InteractableKind.FieldObstacle or InteractableKind.ForageNode or InteractableKind.AspectShrine &&
+                                  !string.IsNullOrWhiteSpace(RequiredVerbId) &&
+                                  !HeroVerbHint.StartsWith("Inspect", StringComparison.Ordinal);
+            return isAutoStepVerb
+                ? $"[E] {ActionLabel}: {DisplayTitle}  •  Auto-Step: {HeroVerbHint}"
+                : $"[E] {ActionLabel}: {DisplayTitle}  •  {HeroVerbHint}";
         }
 
         return $"[E] {ActionLabel}: {DisplayTitle}";
@@ -369,6 +381,7 @@ public partial class InteractableNode3D : Node3D
 
     private static Vector2 DetermineDefaultSize(InteractableKind kind) => kind switch
     {
+        InteractableKind.CompanionRecruitNpc => new Vector2(1.36f, 2.04f),
         InteractableKind.MentorNpc or InteractableKind.BarterNpc or InteractableKind.HavenResident => new Vector2(1.30f, 1.95f),
         InteractableKind.AspectShrine => new Vector2(1.60f, 2.40f),
         InteractableKind.ArenaPost => new Vector2(2.15f, 2.15f),

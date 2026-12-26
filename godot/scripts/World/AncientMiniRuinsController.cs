@@ -64,6 +64,11 @@ public partial class AncientMiniRuinsController : ZoneBase3D
         foreach (var (obsId, node) in _puzzleNodes)
         {
             bool cleared = slice.ClearedObstacleIds.Contains(obsId);
+            if (!cleared && session.Db.FieldObstacles.TryGetValue(obsId, out FieldObstacleDefinition? obsDef))
+            {
+                node.UpdatePromptText(heroVerbHint: BuildObstaclePromptHint(obsDef));
+            }
+
             node.SetResolvedState(cleared, resolvedActionLabel: "Mechanism Active", keepInteractable: false);
 
             if (_wingBarriers.TryGetValue(obsId, out Node3D? barrier) && GodotObject.IsInstanceValid(barrier))
@@ -237,7 +242,7 @@ public partial class AncientMiniRuinsController : ZoneBase3D
             ? o
             : null;
         string title = def?.Name ?? obstacleId;
-        string verbHint = def is not null ? FormatVerbHintForVerbs(def.RequiredVerbIds) : string.Empty;
+        string verbHint = BuildObstaclePromptHint(def);
 
         InteractableNode3D node = AddInteractable(
             id: obstacleId,

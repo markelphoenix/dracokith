@@ -15,6 +15,9 @@ public partial class TitleScreenController : Control
     public delegate void StartNewGameRequestedEventHandler(int difficultyPreset, bool isNgPlus);
 
     [Signal]
+    public delegate void StartSandboxRequestedEventHandler(int difficultyPreset, bool isNgPlus);
+
+    [Signal]
     public delegate void LoadSnapshotRequestedEventHandler(string slotName);
 
     [Signal]
@@ -35,6 +38,7 @@ public partial class TitleScreenController : Control
     private Label _difficultyDescriptionLabel = null!;
     private CheckButton _ngPlusToggle = null!;
     private Button _startNewGameButton = null!;
+    private Button _startSandboxButton = null!;
     private OptionButton _snapshotOption = null!;
     private Button _loadSnapshotButton = null!;
     private Label _snapshotStatusLabel = null!;
@@ -61,7 +65,36 @@ public partial class TitleScreenController : Control
 
         Visible = true;
         RefreshAll();
-        if (GodotObject.IsInstanceValid(_startNewGameButton))
+        if (GodotObject.IsInstanceValid(_startNewGameButton) &&
+            GetTree()?.CurrentScene is not MainController { DebugOverlay.IsOpen: true })
+        {
+            _startNewGameButton.GrabFocus();
+        }
+    }
+
+    public void EnsureFocusInsideTitleScreen()
+    {
+        if (!Visible || GetTree()?.CurrentScene is MainController { DebugOverlay.IsOpen: true })
+        {
+            return;
+        }
+
+        Control? currentOwner = GetViewport()?.GuiGetFocusOwner();
+        if (currentOwner is not null &&
+            GodotObject.IsInstanceValid(currentOwner) &&
+            currentOwner.IsInsideTree() &&
+            currentOwner.IsVisibleInTree() &&
+            currentOwner.FocusMode != FocusModeEnum.None &&
+            currentOwner is not BaseButton { Disabled: true } &&
+            (ReferenceEquals(currentOwner, this) || IsAncestorOf(currentOwner)))
+        {
+            return;
+        }
+
+        if (GodotObject.IsInstanceValid(_startNewGameButton) &&
+            _startNewGameButton.IsInsideTree() &&
+            _startNewGameButton.IsVisibleInTree() &&
+            !_startNewGameButton.Disabled)
         {
             _startNewGameButton.GrabFocus();
         }
@@ -189,7 +222,7 @@ public partial class TitleScreenController : Control
 
         var emblemTag = new Label
         {
-            Text = "2.5D HD-2D TACTICAL JRPG  •  VERTICAL SLICE"
+            Text = "2.5D HD-2D TACTICAL JRPG  •  VAELORA"
         };
         emblemTag.AddThemeFontSizeOverride("font_size", 13);
         emblemTag.AddThemeColorOverride("font_color", UiThemeFactory.DraconicAzure);
@@ -205,7 +238,7 @@ public partial class TitleScreenController : Control
 
         var subtitleLabel = new Label
         {
-            Text = "All-Systems Micro-Continent: 3+3 Isometric Combat • Modular Aspect Loom • Kith Resonance • Campfire, Fishing & Frontier Haven",
+            Text = "Sunspire Reach — Travel, forge bonds, awaken the Dragon-Heart Loom, and gather your found family across Alderbrook Vale.",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
         subtitleLabel.AddThemeFontSizeOverride("font_size", 14);
@@ -243,7 +276,7 @@ public partial class TitleScreenController : Control
 
         var rosterHeading = new Label
         {
-            Text = "THE FOUND FAMILY — ALL 6 HEROES TRAVEL TOGETHER FROM MINUTE 1"
+            Text = "COMPANIONS OF SUNSPIRE REACH — MEET & RECRUIT ALONG THE TRAIL"
         };
         rosterHeading.AddThemeFontSizeOverride("font_size", 14);
         rosterHeading.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
@@ -268,11 +301,11 @@ public partial class TitleScreenController : Control
             ScrollActive = false,
             SizeFlagsVertical = SizeFlags.ExpandFill,
             Text =
-                "[color=#F7D47A][b]VERTICAL SLICE HIGHLIGHTS (14 LOCKED SYSTEMS)[/b][/color]\n" +
-                "• [color=#38D4E8]Zero-Backtrack Field Verbs:[/color] Swap leaders instantly ([b]Q / Tab / L1-R1[/b]) across 6 Valley secrets & 3 Ruins puzzles.\n" +
-                "• [color=#F29B38]3+3 Combat & Aspect Loom:[/color] Directional combos, EX Turns, Phase-1 Back-Row Reserve Vents, 3×4×3 Dragon Splices + 5 Ally Hybrids.\n" +
-                "• [color=#49C66D]Cozy Frontier Loops:[/color] 100 BPM Rhythm Fishing & Kipp Barter, Hunting Grove, Diegetic Campfire Cooking & Bonds, Battle-Ticked Haven.\n" +
-                "• [color=#C43BFF]3 Boss Archetypes + Climax:[/color] Swarmqueen, Aegis-Warden, Hollow Arbiter, Telegraphed Moral Choice & NG+ Solvayne Vault."
+                "[color=#F7D47A][b]ADVENTURE HIGHLIGHTS[/b][/color]\n" +
+                "• [color=#38D4E8]Organic Story Adventure:[/color] Begin solo as Kael Vyrn in Alderbrook Vale — travel the trail, experience story beats, and recruit each companion naturally.\n" +
+                "• [color=#F29B38]Focused Tactical Combat & Dragon Loom:[/color] Clean progressive HUD, elemental chains, free Scan, modular Dragon splices, and 3+3 reserve tactics.\n" +
+                "• [color=#49C66D]Warm Frontier Loops:[/color] Campfire stories & cooking, rhythm fishing, companion bonds, mentors, and Hearthward Haven.\n" +
+                "• [color=#C43BFF]Instant Sandbox Option:[/color] Prefer all 6 heroes unlocked right away? Launch Full-Roster Sandbox or jump to any stage via [b]F1[/b]."
         };
         highlightLabel.AddThemeFontSizeOverride("normal_font_size", 13);
         leftVBox.AddChild(highlightLabel);
@@ -329,6 +362,7 @@ public partial class TitleScreenController : Control
         // NG+ Toggle
         _ngPlusToggle = new CheckButton
         {
+            Name = "CheckTitleNgPlus",
             Text = "New Game+ Mode (Unseal Solvayne Vault Immediately)",
             ButtonPressed = false
         };
@@ -336,15 +370,49 @@ public partial class TitleScreenController : Control
         _ngPlusToggle.Toggled += OnNgPlusToggled;
         rightVBox.AddChild(_ngPlusToggle);
 
-        // Start New Game CTA
+        // Primary CTA: Organic Story Campaign
         _startNewGameButton = new Button
         {
-            Text = "START NEW JOURNEY — ALDERBROOK VALE",
-            CustomMinimumSize = new Vector2(0, 44)
+            Name = "BtnStartNewAdventure",
+            Text = "Start New Adventure",
+            CustomMinimumSize = new Vector2(0, 46)
         };
         _startNewGameButton.AddThemeFontSizeOverride("font_size", 16);
+        _startNewGameButton.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
+        _startNewGameButton.AddThemeStyleboxOverride("normal", CreatePrimaryAdventureButtonStyle(isHover: false));
+        _startNewGameButton.AddThemeStyleboxOverride("hover", CreatePrimaryAdventureButtonStyle(isHover: true));
+        _startNewGameButton.AddThemeStyleboxOverride("focus", CreatePrimaryAdventureButtonStyle(isHover: true));
         _startNewGameButton.Pressed += OnStartNewGamePressed;
         rightVBox.AddChild(_startNewGameButton);
+
+        var adventureCaption = new Label
+        {
+            Text = "Begin solo as Kael Vyrn — travel Alderbrook Vale, experience story beats, and recruit companions organically.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        adventureCaption.AddThemeFontSizeOverride("font_size", 12);
+        adventureCaption.AddThemeColorOverride("font_color", UiThemeFactory.TextMuted);
+        rightVBox.AddChild(adventureCaption);
+
+        // Secondary CTA: Full-Roster Sandbox (Lv 10)
+        _startSandboxButton = new Button
+        {
+            Name = "BtnStartFullRosterSandbox",
+            Text = "Full-Roster Sandbox (Lv 10)",
+            CustomMinimumSize = new Vector2(0, 40)
+        };
+        _startSandboxButton.AddThemeFontSizeOverride("font_size", 14);
+        _startSandboxButton.Pressed += OnStartSandboxPressed;
+        rightVBox.AddChild(_startSandboxButton);
+
+        var sandboxCaption = new Label
+        {
+            Text = "Jump straight in with all 6 Lv 10 heroes, 3 zones, and vertical-slice systems unlocked.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        sandboxCaption.AddThemeFontSizeOverride("font_size", 12);
+        sandboxCaption.AddThemeColorOverride("font_color", UiThemeFactory.TextMuted);
+        rightVBox.AddChild(sandboxCaption);
 
         rightVBox.AddChild(new HSeparator());
 
@@ -363,6 +431,7 @@ public partial class TitleScreenController : Control
 
         var practiceBtn = new Button
         {
+            Name = "BtnQuickPracticeGolem",
             Text = "Practice Golem Arena",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             CustomMinimumSize = new Vector2(0, 38)
@@ -372,6 +441,7 @@ public partial class TitleScreenController : Control
 
         var bossRushBtn = new Button
         {
+            Name = "BtnQuickBossRush",
             Text = "3-Boss Rush Sandbox",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             CustomMinimumSize = new Vector2(0, 38)
@@ -396,12 +466,14 @@ public partial class TitleScreenController : Control
 
         _snapshotOption = new OptionButton
         {
+            Name = "OptionSnapshotSlots",
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
         snapRow.AddChild(_snapshotOption);
 
         _loadSnapshotButton = new Button
         {
+            Name = "BtnLoadSnapshot",
             Text = "Load Slot"
         };
         _loadSnapshotButton.Pressed += OnLoadSnapshotPressed;
@@ -409,6 +481,7 @@ public partial class TitleScreenController : Control
 
         var refreshSnapBtn = new Button
         {
+            Name = "BtnRefreshSnapshots",
             Text = "Refresh"
         };
         refreshSnapBtn.Pressed += OnRefreshSnapshotsPressed;
@@ -431,6 +504,7 @@ public partial class TitleScreenController : Control
 
         var f1Btn = new Button
         {
+            Name = "BtnOpenPlaytestDrawer",
             Text = "Open F1 Playtest Drawer",
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
@@ -439,6 +513,7 @@ public partial class TitleScreenController : Control
 
         var quitBtn = new Button
         {
+            Name = "BtnTitleQuit",
             Text = "Quit"
         };
         quitBtn.Pressed += OnQuitPressed;
@@ -451,7 +526,7 @@ public partial class TitleScreenController : Control
 
         var controlsHint = new Label
         {
-            Text = "Controls: WASD/Arrows Move • Shift Sprint • Q/Tab Swap Leader • E Interact • F Field Strike • C Camp • M Codex/Mentors • V Speed • F1 Playtest",
+            Text = "Controls: WASD/Arrows Move • Shift Sprint • Q/X Swap Leader • E Interact • F Field Strike • C Camp • M Codex/Mentors • V Speed • F1 Playtest",
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
         controlsHint.AddThemeFontSizeOverride("font_size", 12);
@@ -533,10 +608,13 @@ public partial class TitleScreenController : Control
             verbLbl.AddThemeColorOverride("font_color", UiThemeFactory.DraconicAzure);
             info.AddChild(verbLbl);
 
-            string rowTag = hero.StartingRow == CombatRow.Front ? "FRONT" : "BACK";
+            string roleText = string.Equals(hero.Id, "hero_kael", StringComparison.Ordinal)
+                ? $"Lead • {string.Join("/", hero.FixedElements)}"
+                : $"{string.Join("/", hero.FixedElements)} • Meet in Alderbrook Vale";
             var roleLbl = new Label
             {
-                Text = $"{rowTag} • {string.Join("/", hero.FixedElements)}"
+                Text = roleText,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart
             };
             roleLbl.AddThemeFontSizeOverride("font_size", 11);
             roleLbl.AddThemeColorOverride("font_color", UiThemeFactory.TextMuted);
@@ -550,6 +628,7 @@ public partial class TitleScreenController : Control
     {
         var btn = new Button
         {
+            Name = $"BtnDifficulty{preset}",
             Text = label,
             ToggleMode = true,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
@@ -613,6 +692,12 @@ public partial class TitleScreenController : Control
     {
         ProceduralAudioEngine.Instance?.PlayUiConfirm();
         EmitSignal(SignalName.StartNewGameRequested, (int)_selectedDifficulty, _selectedNgPlus);
+    }
+
+    private void OnStartSandboxPressed()
+    {
+        ProceduralAudioEngine.Instance?.PlayUiConfirm();
+        EmitSignal(SignalName.StartSandboxRequested, (int)_selectedDifficulty, _selectedNgPlus);
     }
 
     private void OnQuickPracticeArenaPressed()
@@ -698,4 +783,22 @@ public partial class TitleScreenController : Control
             ContentMarginBottom = 6
         };
     }
+
+    private static StyleBoxFlat CreatePrimaryAdventureButtonStyle(bool isHover) => new()
+    {
+        BgColor = isHover ? new Color("#2A3954", 0.98f) : new Color("#1F2B42", 0.96f),
+        BorderColor = isHover ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.AntiqueGold,
+        BorderWidthLeft = 2,
+        BorderWidthRight = 2,
+        BorderWidthTop = 2,
+        BorderWidthBottom = 2,
+        CornerRadiusTopLeft = 6,
+        CornerRadiusTopRight = 6,
+        CornerRadiusBottomLeft = 6,
+        CornerRadiusBottomRight = 6,
+        ContentMarginLeft = 14,
+        ContentMarginRight = 14,
+        ContentMarginTop = 8,
+        ContentMarginBottom = 8
+    };
 }

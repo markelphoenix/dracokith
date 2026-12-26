@@ -103,6 +103,21 @@ public partial class GameSession : Node
     [Signal]
     public delegate void DatabaseReloadedEventHandler(bool ok, string message);
 
+    [Signal]
+    public delegate void StoryBeatRequestedEventHandler(string beatId);
+
+    [Signal]
+    public delegate void StoryBeatCompletedEventHandler(string beatId);
+
+    [Signal]
+    public delegate void CompanionRecruitedEventHandler(string heroId, int assignedSlotIndex, bool assignedToBackRow);
+
+    [Signal]
+    public delegate void ObjectiveChangedEventHandler(int stageIndex, string nextBeatId, string objectiveText);
+
+    [Signal]
+    public delegate void SessionResetEventHandler();
+
     public BalanceDatabase Db { get; private set; } = null!;
 
     public GameState State { get; private set; } = null!;
@@ -116,6 +131,13 @@ public partial class GameSession : Node
     public CombatEngine Combat { get; private set; } = null!;
 
     public CombatState? ActiveCombat { get; set; }
+
+    public string LastBattleEncounterPackId { get; private set; } = string.Empty;
+
+    public Func<string, bool>? IsStoryBeatInFlightCheck { get; set; }
+
+    public bool IsStoryBeatInFlight(string beatId) =>
+        !string.IsNullOrWhiteSpace(beatId) && (IsStoryBeatInFlightCheck?.Invoke(beatId) ?? false);
 
     public PlaytestDebugService DebugService { get; private set; } = null!;
 
@@ -163,9 +185,13 @@ public partial class GameSession : Node
     {
         if (ReferenceEquals(Instance, this))
         {
+            IsStoryBeatInFlightCheck = null;
             ProceduralSpriteFactory.ClearCache();
             UiThemeFactory.ClearCache();
             Instance = null!;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
         }
     }
 
@@ -217,10 +243,11 @@ public partial class GameSession : Node
             DataDirectoryPath = ResolveDataDirectory();
             Db = BalanceDataLoader.LoadFromDirectory(DataDirectoryPath);
             DebugService = new PlaytestDebugService(Db);
-            State = GameState.CreateVerticalSliceDefault(Db, DifficultyPreset.Normal, SplitMix64Rng.DefaultSeed, isNgPlus: false);
+            State = GameState.CreateStoryCampaignStart(Db, DifficultyPreset.Normal, SplitMix64Rng.DefaultSeed, isNgPlus: false);
             Rng = new SplitMix64Rng(State.RngState);
             Combat = new CombatEngine(Db, _rngAdapter);
             ActiveCombat = null;
+            LastBattleEncounterPackId = string.Empty;
             LastLoadError = string.Empty;
             IsInitialized = true;
 
@@ -228,7 +255,7 @@ public partial class GameSession : Node
                 $"[GameSession] Loaded live Dracokith balance database from '{DataDirectoryPath}': " +
                 $"{Db.Heroes.Count} heroes, {Db.Skills.Count} skills, {Db.Chassis.Count} chassis/{Db.Affinities.Count} affinities/{Db.Catalysts.Count} catalysts, " +
                 $"{Db.Enemies.Count} enemies, {Db.EncounterPacks.Count} packs, {Db.Mentors.Count} mentors, " +
-                $"{Db.HavenPlots.Count} haven plots, {Db.FishSpecies.Count} fish, {Db.Zones.Count} zones.");
+                $"{Db.HavenPlots.Count} haven plots, {Db.FishSpecies.Count} fish, {Db.Zones.Count} zones, {Db.StoryBeats.Count} story beats.");
         }
         catch (Exception ex)
         {
@@ -343,17 +370,29 @@ public partial class GameSession : Node
     public void StartNewGame(
         DifficultyPreset difficulty = DifficultyPreset.Normal,
         bool ngPlus = false,
-        ulong rngSeed = SplitMix64Rng.DefaultSeed)
+        ulong rngSeed = SplitMix64Rng.DefaultSeed,
+        GameStartMode startMode = GameStartMode.StoryCampaign)
     {
-        State = GameState.CreateVerticalSliceDefault(Db, difficulty, rngSeed, ngPlus);
+        State = startMode == GameStartMode.VerticalSliceSandbox
+            ? GameState.CreateVerticalSliceDefault(Db, difficulty, rngSeed, ngPlus)
+            : GameState.CreateStoryCampaignStart(Db, difficulty, rngSeed, ngPlus);
         Rng = new SplitMix64Rng(State.RngState);
         Combat = new CombatEngine(Db, _rngAdapter);
         ActiveCombat = null;
+        LastBattleEncounterPackId = string.Empty;
 
+        EmitSignal(SignalName.SessionReset);
         EmitSignal(SignalName.StateChanged);
-        ShowToast(ngPlus
-            ? $"New Game+ started ({difficulty})."
-            : $"New journey started ({difficulty}).");
+        EmitObjectiveChanged();
+
+        string toast = startMode == GameStartMode.VerticalSliceSandbox
+            ? (ngPlus
+                ? $"Full-Roster Sandbox NG+ started ({difficulty})."
+                : $"Full-Roster Sandbox started ({difficulty}).")
+            : (ngPlus
+                ? $"New Game+ Adventure started ({difficulty})."
+                : $"New Adventure started ({difficulty}).");
+        ShowToast(toast);
     }
 
     public void StartNewGamePlusFromCurrent()
@@ -362,8 +401,11 @@ public partial class GameSession : Node
         Rng = new SplitMix64Rng(State.RngState);
         Combat = new CombatEngine(Db, _rngAdapter);
         ActiveCombat = null;
+        LastBattleEncounterPackId = string.Empty;
 
+        EmitSignal(SignalName.SessionReset);
         EmitSignal(SignalName.StateChanged);
+        EmitObjectiveChanged();
         RequestZoneTransition(State.ActiveZoneId, "ng_plus_start");
         ShowToast("New Game+ launched! Archon Solvayne's Vault is now unsealed.");
     }
@@ -460,9 +502,12 @@ public partial class GameSession : Node
             State = loaded;
             Rng.RestoreState(State.RngState);
             ActiveCombat = null;
+            LastBattleEncounterPackId = string.Empty;
 
             string okMsg = $"Loaded snapshot '{safeSlot}' ({State.ActiveZoneId}).";
+            EmitSignal(SignalName.SessionReset);
             EmitSignal(SignalName.StateChanged);
+            EmitObjectiveChanged();
             RequestZoneTransition(State.ActiveZoneId, "snapshot_restore");
             ShowToast(okMsg);
             return (true, okMsg);
@@ -577,6 +622,10 @@ public partial class GameSession : Node
             RequestZoneTransition(result.CurrentZoneId, "camp_beacon");
             ShowToast($"Camp Fast-Beacon -> {Db.Zones[result.CurrentZoneId].Name}");
         }
+        else if (!string.IsNullOrWhiteSpace(result.Error))
+        {
+            ShowToast(result.Error);
+        }
 
         return result;
     }
@@ -665,6 +714,7 @@ public partial class GameSession : Node
     {
         CombatState combat = Combat.StartBattle(State, encounterPackId, isAmbushEx, practiceGolemModeOverride);
         ActiveCombat = combat;
+        LastBattleEncounterPackId = encounterPackId ?? string.Empty;
         EmitSignal(SignalName.StateChanged);
         return combat;
     }
@@ -776,6 +826,239 @@ public partial class GameSession : Node
         }
 
         return preview;
+    }
+
+    // =========================================================================
+    // Story Progression & Out-of-Combat Party Lineup Helpers
+    // =========================================================================
+
+    public bool HasFeature(string featureFlag) =>
+        IsInitialized && State is not null && State.Progression.HasFeature(featureFlag);
+
+    public bool IsZoneAccessible(string zoneId) =>
+        IsInitialized && State is not null && Db is not null && StoryProgressionEngine.IsZoneAccessible(State, Db, zoneId);
+
+    public StoryObjectiveSummary? GetCurrentObjective() =>
+        IsInitialized && State is not null && Db is not null
+            ? StoryProgressionEngine.GetCurrentObjective(State, Db)
+            : null;
+
+    public void RequestStoryBeat(string beatId)
+    {
+        if (!string.IsNullOrWhiteSpace(beatId))
+        {
+            EmitSignal(SignalName.StoryBeatRequested, beatId);
+        }
+    }
+
+    public IReadOnlyList<StoryBeatDefinition> EvaluateAndTriggerStoryBeats(
+        StoryBeatTriggerType triggerType,
+        string? targetId = null)
+    {
+        if (!IsInitialized || State is null || Db is null)
+        {
+            return [];
+        }
+
+        IReadOnlyList<StoryBeatDefinition> pending = StoryProgressionEngine.EvaluatePendingStoryBeats(
+            State,
+            Db,
+            triggerType,
+            targetId);
+        if (pending.Count > 0)
+        {
+            EmitSignal(SignalName.StoryBeatRequested, pending[0].Id);
+        }
+
+        return pending;
+    }
+
+    public StoryBeatCompletionResult CompleteStoryBeat(string beatId)
+    {
+        StoryBeatCompletionResult result = StoryProgressionEngine.CompleteStoryBeat(State, Db, beatId);
+        if (result.Success && !result.AlreadyCompleted)
+        {
+            SyncActiveCombatProgressionFlags();
+            EmitSignal(SignalName.StoryBeatCompleted, beatId);
+            if (result.RecruitedHero is { Success: true, AlreadyRecruited: false } recruited)
+            {
+                EmitSignal(
+                    SignalName.CompanionRecruited,
+                    recruited.HeroId,
+                    recruited.AssignedSlotIndex,
+                    recruited.AssignedToBackRow);
+            }
+
+            EmitSignal(SignalName.StateChanged);
+            EmitObjectiveChanged();
+        }
+
+        return result;
+    }
+
+    public bool TrySwapOutOfCombatPartySlots(int slotA, int slotB, out string? error)
+    {
+        error = null;
+        if (!IsInitialized || State is null)
+        {
+            error = "Game session is not initialized.";
+            return false;
+        }
+
+        if (ActiveCombat is not null)
+        {
+            error = "Cannot edit party lineup during battle.";
+            return false;
+        }
+
+        if (slotA == slotB || slotA is < 0 or > 5 || slotB is < 0 or > 5)
+        {
+            error = "Invalid party slot index.";
+            return false;
+        }
+
+        State.Party.EnsureSlotArraysNormalized();
+
+        bool touchesBackRow = slotA >= PartyState.SlotsPerRow || slotB >= PartyState.SlotsPerRow;
+        if (touchesBackRow &&
+            (State.Party.Heroes.Count < 4 || !State.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes)))
+        {
+            error = "Reserve lanes unlock once a 4th companion joins your party.";
+            return false;
+        }
+
+        int idxA = GetPartySlotIndex(State.Party, slotA);
+        int idxB = GetPartySlotIndex(State.Party, slotB);
+        if (idxA == PartyState.EmptySlot && idxB == PartyState.EmptySlot)
+        {
+            error = "Cannot swap two empty slots.";
+            return false;
+        }
+
+        // Simulate post-swap Front Row to guarantee the Empty Front-Row Guard.
+        int[] simFront = [State.Party.FrontIndices[0], State.Party.FrontIndices[1], State.Party.FrontIndices[2]];
+        int[] simBack = [State.Party.BackIndices[0], State.Party.BackIndices[1], State.Party.BackIndices[2]];
+
+        SetSimulatedSlot(simFront, simBack, slotA, idxB);
+        SetSimulatedSlot(simFront, simBack, slotB, idxA);
+
+        int occupiedFront = 0;
+        int livingFront = 0;
+        for (int s = 0; s < PartyState.SlotsPerRow; s++)
+        {
+            int partyIdx = simFront[s];
+            if (partyIdx >= 0 && partyIdx < State.Party.Heroes.Count)
+            {
+                occupiedFront++;
+                if (State.Party.Heroes[partyIdx].CurrentHp > 0)
+                {
+                    livingFront++;
+                }
+            }
+        }
+
+        bool anyLivingHero = false;
+        for (int i = 0; i < State.Party.Heroes.Count; i++)
+        {
+            if (State.Party.Heroes[i].CurrentHp > 0)
+            {
+                anyLivingHero = true;
+                break;
+            }
+        }
+
+        if (occupiedFront < 1 || (anyLivingHero && livingFront < 1))
+        {
+            error = "At least one conscious hero must remain in the Front Row.";
+            return false;
+        }
+
+        for (int s = 0; s < PartyState.SlotsPerRow; s++)
+        {
+            State.Party.FrontIndices[s] = simFront[s];
+            State.Party.BackIndices[s] = simBack[s];
+        }
+
+        State.Party.EnsureSlotArraysNormalized();
+        EmitSignal(SignalName.StateChanged);
+        return true;
+    }
+
+    public bool TrySetOutOfCombatFormation(FormationType formation, out string? error)
+    {
+        error = null;
+        if (!IsInitialized || State is null)
+        {
+            error = "Game session is not initialized.";
+            return false;
+        }
+
+        if (ActiveCombat is not null)
+        {
+            error = "Cannot change out-of-combat formation during battle.";
+            return false;
+        }
+
+        if (formation != FormationType.Standard)
+        {
+            if (!State.Progression.HasFeature(CanonicalFeatureFlags.Formations))
+            {
+                error = "Formations unlock once Lyra joins your party.";
+                return false;
+            }
+
+            if (State.Party.Heroes.Count < 2)
+            {
+                error = "Formations require at least 2 heroes in your party.";
+                return false;
+            }
+        }
+
+        State.Party.ActiveFormation = formation;
+        EmitSignal(SignalName.StateChanged);
+        return true;
+    }
+
+    private static int GetPartySlotIndex(PartyState party, int slot) =>
+        slot < PartyState.SlotsPerRow
+            ? party.FrontIndices[slot]
+            : party.BackIndices[slot - PartyState.SlotsPerRow];
+
+    private static void SetSimulatedSlot(int[] front, int[] back, int slot, int value)
+    {
+        if (slot < PartyState.SlotsPerRow)
+        {
+            front[slot] = value;
+        }
+        else
+        {
+            back[slot - PartyState.SlotsPerRow] = value;
+        }
+    }
+
+    private void EmitObjectiveChanged()
+    {
+        StoryObjectiveSummary? obj = GetCurrentObjective();
+        if (obj is not null)
+        {
+            EmitSignal(
+                SignalName.ObjectiveChanged,
+                obj.CurrentStageIndex,
+                obj.NextBeatId ?? string.Empty,
+                obj.ObjectiveText ?? string.Empty);
+        }
+    }
+
+    private void SyncActiveCombatProgressionFlags()
+    {
+        if (ActiveCombat is null || State is null)
+        {
+            return;
+        }
+
+        ActiveCombat.AllowReserveLanes = State.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes);
+        ActiveCombat.AllowElementalCombos = State.Progression.HasFeature(CanonicalFeatureFlags.ElementalCombos);
+        ActiveCombat.AllowKithResonance = State.Progression.HasFeature(CanonicalFeatureFlags.KithResonance);
     }
 
     // =========================================================================
@@ -1059,8 +1342,48 @@ public partial class GameSession : Node
     public void DebugUnlockAllVerticalSliceContent()
     {
         PlaytestDebugService.UnlockAllVerticalSliceContent(State, Db);
+        SyncActiveCombatProgressionFlags();
         EmitSignal(SignalName.StateChanged);
+        EmitObjectiveChanged();
         ShowToast("[F1] Unlocked all vertical-slice Aspects, Mentors, Codex, Supplies & Tier-2 Haven!");
+    }
+
+    public int DebugAdvanceToStoryStage(int targetStageIndex)
+    {
+        int stage = PlaytestDebugService.AdvanceToStoryStage(State, Db, targetStageIndex);
+        SyncActiveCombatProgressionFlags();
+        EmitSignal(SignalName.StateChanged);
+        EmitObjectiveChanged();
+        ShowToast($"[F1] Advanced story progression to Stage {stage} ({State.Party.Heroes.Count}/6 heroes).");
+        return stage;
+    }
+
+    public void DebugUnlockFullSandbox()
+    {
+        PlaytestDebugService.UnlockAllVerticalSliceContent(State, Db);
+        SyncActiveCombatProgressionFlags();
+        EmitSignal(SignalName.StateChanged);
+        EmitObjectiveChanged();
+        ShowToast("[F1] Unlocked Full 6-Hero Sandbox (all beats, features, zones, aspects, mentors & Tier-2 Haven)!");
+    }
+
+    public int DebugRecruitAllHeroes()
+    {
+        int recruited = PlaytestDebugService.RecruitAllHeroes(State, Db);
+        SyncActiveCombatProgressionFlags();
+        EmitSignal(SignalName.StateChanged);
+        ShowToast($"[F1] Recruited all 6 heroes (+{recruited} new; party {State.Party.Heroes.Count}/6).");
+        return recruited;
+    }
+
+    public int DebugUnlockAllFeatures()
+    {
+        int unlocked = PlaytestDebugService.UnlockAllFeatures(State, Db);
+        SyncActiveCombatProgressionFlags();
+        EmitSignal(SignalName.StateChanged);
+        EmitObjectiveChanged();
+        ShowToast($"[F1] Unlocked all 13 feature flags & 3 zones (+{unlocked} new).");
+        return unlocked;
     }
 
     public DifficultyPreset DebugSetDifficulty(DifficultyPreset preset)

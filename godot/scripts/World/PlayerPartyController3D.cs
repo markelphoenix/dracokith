@@ -6,7 +6,7 @@ namespace Dracokith.World;
 
 /// <summary>
 /// 2.5D isometric player party controller with Minute-1 free sprint (zero encounter penalty),
-/// instant zero-backtrack 6-hero field leader hot-swapping (<c>Q/Tab/R/L1/R1</c>),
+/// instant 1..6 hero field leader hot-swapping (<c>Q/X/L1/R1</c>),
 /// simple Field-Strike (<c>F/LeftClick/X</c>) with visual arc slash, and seamless companion
 /// auto-step visuals on context interact (<c>E/Enter/Space/A</c>).
 /// </summary>
@@ -103,34 +103,34 @@ public partial class PlayerPartyController3D : CharacterBody3D
         if (@event.IsActionPressed(GameSession.InputActions.CycleLeaderPrev))
         {
             CycleLeader(-1);
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
             return;
         }
 
         if (@event.IsActionPressed(GameSession.InputActions.CycleLeaderNext))
         {
             CycleLeader(1);
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
             return;
         }
 
         if (@event.IsActionPressed(GameSession.InputActions.Interact))
         {
             OnInteractPressed?.Invoke();
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
             return;
         }
 
         if (@event.IsActionPressed(GameSession.InputActions.FieldAction))
         {
             // Prevent left-clicks over interactive HUD controls from also swinging a Field-Strike.
-            if (@event is InputEventMouseButton && GetViewport().GuiGetHoveredControl() is Button)
+            if (@event is InputEventMouseButton && GetViewport()?.GuiGetHoveredControl() is Button)
             {
                 return;
             }
 
             TriggerFieldStrike();
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
         }
     }
 
@@ -348,7 +348,7 @@ public partial class PlayerPartyController3D : CharacterBody3D
     private void CycleLeader(int delta)
     {
         GameSession? session = GameSession.Instance;
-        if (session is null || !session.IsInitialized)
+        if (session is null || !session.IsInitialized || session.State.Party.Heroes.Count <= 1)
         {
             return;
         }

@@ -1,24 +1,34 @@
 using Dracokith.App;
 using Dracokith.Core.Models;
+using Dracokith.Core.Progression;
 using Godot;
 
 namespace Dracokith.World;
 
 /// <summary>
 /// Compact, non-intrusive 2.5D exploration HUD displaying active Zone name, Field Leader portrait +
-/// Field Verb (<c>Q/Tab</c> or <c>L1/R1</c>), Lingering Delve Strain gauge, Active Camp Meal badge,
-/// Haven Ticks, Zenny, dynamic proximity interaction banner, and crisp control hint bar.
+/// Field Verb (<c>Q/X</c> or <c>L1/R1</c>), 1-line Current Objective Banner, progressively revealed
+/// Lingering Delve Strain gauge, Active Camp Meal badge, Haven Ticks, Zenny, dynamic proximity
+/// interaction banner, and crisp control hint bar.
 /// </summary>
 public partial class ExplorationHud : CanvasLayer
 {
     private Control _rootControl = null!;
+    private PanelContainer _topLeftPanel = null!;
     private Label _zoneNameLabel = null!;
     private Label _zoneSubtitleLabel = null!;
     private TextureRect _leaderPortraitRect = null!;
     private Label _leaderNameLabel = null!;
     private PanelContainer _leaderVerbBadge = null!;
     private Label _leaderVerbLabel = null!;
+    private Button _swapLeaderButton = null!;
 
+    private PanelContainer _objectivePanel = null!;
+    private Label _objectivePinLabel = null!;
+    private Label _objectiveLabel = null!;
+
+    private PanelContainer _topRightPanel = null!;
+    private HBoxContainer _strainHeader = null!;
     private ProgressBar _strainBar = null!;
     private Label _strainValueLabel = null!;
     private PanelContainer _mealBadge = null!;
@@ -30,10 +40,14 @@ public partial class ExplorationHud : CanvasLayer
 
     private PanelContainer _contextPromptPanel = null!;
     private Label _contextPromptLabel = null!;
+    private Label _hintsLabel = null!;
     private Button _campOrMapButton = null!;
+    private Button _mapButton = null!;
+    private Button _codexButton = null!;
 
     private string _activeZoneId = "zone_pastoral_valley";
     private string _activeZoneRegisterText = "Register 1 • Pastoral Vale";
+    private bool _sessionSignalConnected;
 
     public Action? OnCampOrMapClicked { get; set; }
 
@@ -43,11 +57,59 @@ public partial class ExplorationHud : CanvasLayer
 
     public Action? OnCycleLeaderClicked { get; set; }
 
+    public string CurrentObjectiveText => _objectiveLabel?.Text ?? string.Empty;
+
+    public bool IsObjectiveBannerVisible => _objectivePanel is not null && _objectivePanel.Visible;
+
+    public bool IsStrainVisible => _strainBar is not null && _strainBar.Visible;
+
+    public bool IsMealBadgeVisible => _mealBadge is not null && _mealBadge.Visible;
+
+    public bool IsHavenTicksVisible => _havenTicksLabel is not null && _havenTicksLabel.Visible;
+
     public override void _Ready()
     {
         Name = "ExplorationHud";
         Layer = 5;
         BuildUi();
+        ConnectSessionSignals();
+        Refresh();
+    }
+
+    public override void _ExitTree()
+    {
+        DisconnectSessionSignals();
+    }
+
+    private void ConnectSessionSignals()
+    {
+        GameSession? session = GameSession.Instance;
+        if (_sessionSignalConnected || session is null || !GodotObject.IsInstanceValid(session))
+        {
+            return;
+        }
+
+        session.StateChanged += Refresh;
+        session.StoryBeatCompleted += OnStoryBeatCompleted;
+        _sessionSignalConnected = true;
+    }
+
+    private void DisconnectSessionSignals()
+    {
+        GameSession? session = GameSession.Instance;
+        if (!_sessionSignalConnected || session is null || !GodotObject.IsInstanceValid(session))
+        {
+            _sessionSignalConnected = false;
+            return;
+        }
+
+        session.StateChanged -= Refresh;
+        session.StoryBeatCompleted -= OnStoryBeatCompleted;
+        _sessionSignalConnected = false;
+    }
+
+    private void OnStoryBeatCompleted(string _)
+    {
         Refresh();
     }
 
@@ -72,6 +134,8 @@ public partial class ExplorationHud : CanvasLayer
                 ? "[C] Campfire"
                 : "[C] World Map";
         }
+
+        _topLeftPanel?.ResetSize();
     }
 
     public void SetHudVisible(bool visible)
@@ -123,40 +187,81 @@ public partial class ExplorationHud : CanvasLayer
         Color leaderAccent = ParseHexOrFallback(leaderDef.Palette.Accent, UiThemeFactory.DraconicAzure);
         _leaderVerbBadge.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(leaderAccent));
 
-        // Lingering Delve Strain bar
-        int strain = Math.Clamp(state.Party.DelveLingeringStrain, 0, 100);
-        StrainBand band = CombatDomainHelpers.GetStrainBand(strain);
-        Color strainColor = UiThemeFactory.GetStrainBandColor(band);
-        _strainBar.Value = strain;
-        _strainBar.AddThemeStyleboxOverride("fill", UiThemeFactory.CreateHudBarStyle(strainColor));
-        string bandName = band switch
-        {
-            StrainBand.Harmonic => "Harmonic",
-            StrainBand.ResonantOverdrive => "Overdrive",
-            StrainBand.FeralBrink => "Feral Brink",
-            StrainBand.OverburnBacklash => "Overburn",
-            _ => "Harmonic"
-        };
-        _strainValueLabel.Text = $"Delve Strain: {strain}% ({bandName})";
-        _strainValueLabel.Modulate = strainColor.Lightened(0.20f);
+        bool canSwapLeader = state.Party.Heroes.Count >= 2;
+        _swapLeaderButton.Visible = canSwapLeader;
 
-        // Active Camp Meal badge
-        if (!string.IsNullOrWhiteSpace(state.Party.ActiveMealId) &&
-            session.Db.Meals.TryGetValue(state.Party.ActiveMealId, out MealDefinition? meal))
+        // Top-Center 1-Line Current Objective Banner
+        StoryObjectiveSummary? obj = StoryProgressionEngine.GetCurrentObjective(state, session.Db);
+        if (obj is not null && !string.IsNullOrWhiteSpace(obj.ObjectiveText))
         {
-            _mealBadgeLabel.Text = $"Meal: {meal.Name}";
-            _mealBadgeLabel.Modulate = UiThemeFactory.ParchmentLight;
-            _mealBadge.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(new Color("#E89B42")));
+            _objectivePanel.Visible = true;
+            _objectivePinLabel.Text = obj.IsCampaignArcComplete ? "★" : "!";
+            _objectiveLabel.Text = obj.ObjectiveText;
         }
         else
         {
-            _mealBadgeLabel.Text = "Meal: None";
-            _mealBadgeLabel.Modulate = UiThemeFactory.TextMuted;
-            _mealBadge.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.SlateHover));
+            _objectivePanel.Visible = false;
+        }
+
+        // Progressive feature-flag disclosure
+        bool showStrain = state.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom) ||
+                          state.Party.DelveLingeringStrain > 0;
+        bool showMeal = state.Progression.HasFeature(CanonicalFeatureFlags.CozyLoops) ||
+                        !string.IsNullOrWhiteSpace(state.Party.ActiveMealId);
+        bool showHaven = state.Progression.HasFeature(CanonicalFeatureFlags.HavenHub);
+        bool hasCamp = state.Progression.HasFeature(CanonicalFeatureFlags.CampfireLoops);
+        bool hasMentors = state.Progression.HasFeature(CanonicalFeatureFlags.MentorsCodex);
+        bool hasCodex = hasMentors || state.Progression.HasFeature(CanonicalFeatureFlags.ScanCodex);
+        bool inValley = string.Equals(_activeZoneId, "zone_pastoral_valley", StringComparison.Ordinal);
+
+        // Lingering Delve Strain bar
+        _strainHeader.Visible = showStrain;
+        _strainBar.Visible = showStrain;
+        if (showStrain)
+        {
+            int strain = Math.Clamp(state.Party.DelveLingeringStrain, 0, 100);
+            StrainBand band = CombatDomainHelpers.GetStrainBand(strain);
+            Color strainColor = UiThemeFactory.GetStrainBandColor(band);
+            _strainBar.Value = strain;
+            _strainBar.AddThemeStyleboxOverride("fill", UiThemeFactory.CreateHudBarStyle(strainColor));
+            string bandName = band switch
+            {
+                StrainBand.Harmonic => "Harmonic",
+                StrainBand.ResonantOverdrive => "Overdrive",
+                StrainBand.FeralBrink => "Feral Brink",
+                StrainBand.OverburnBacklash => "Overburn",
+                _ => "Harmonic"
+            };
+            _strainValueLabel.Text = $"Delve Strain: {strain}% ({bandName})";
+            _strainValueLabel.Modulate = strainColor.Lightened(0.20f);
+        }
+
+        // Active Camp Meal badge
+        _mealBadge.Visible = showMeal;
+        if (showMeal)
+        {
+            if (!string.IsNullOrWhiteSpace(state.Party.ActiveMealId) &&
+                session.Db.Meals.TryGetValue(state.Party.ActiveMealId, out MealDefinition? meal))
+            {
+                _mealBadgeLabel.Text = $"Meal: {meal.Name}";
+                _mealBadgeLabel.Modulate = UiThemeFactory.ParchmentLight;
+                _mealBadge.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(new Color("#E89B42")));
+            }
+            else
+            {
+                _mealBadgeLabel.Text = "Meal: None";
+                _mealBadgeLabel.Modulate = UiThemeFactory.TextMuted;
+                _mealBadge.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.SlateHover));
+            }
         }
 
         // Haven Ticks & Zenny
-        _havenTicksLabel.Text = $"Haven Ticks: {state.Haven.TotalBattleTicks}";
+        _havenTicksLabel.Visible = showHaven;
+        if (showHaven)
+        {
+            _havenTicksLabel.Text = $"Haven Ticks: {state.Haven.TotalBattleTicks}";
+        }
+
         _zennyLabel.Text = $"{state.Zenny}z";
 
         // Difficulty / NG+ pill
@@ -168,6 +273,39 @@ public partial class ExplorationHud : CanvasLayer
             ? UiThemeFactory.StrainFeral
             : (state.IsNgPlus ? new Color("#B276FF") : UiThemeFactory.AntiqueGold);
         _modeBadge.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(modeColor));
+
+        // Progressive bottom quick-action buttons & control hints
+        _campOrMapButton.Visible = !inValley || hasCamp;
+        _codexButton.Visible = hasCodex;
+        _codexButton.Text = hasMentors ? "[M] Codex/Mentors" : "[M] Codex";
+
+        var hintParts = new List<string>(8)
+        {
+            "WASD/Stick: Move",
+            "Shift/L2: Sprint",
+            "E: Interact",
+            "F/Click: Field Strike"
+        };
+        if (canSwapLeader)
+        {
+            hintParts.Add("Q/X: Swap Leader");
+        }
+
+        if (!inValley || hasCamp)
+        {
+            hintParts.Add(inValley ? "C: Camp" : "C: Map");
+        }
+
+        if (hasCodex)
+        {
+            hintParts.Add(hasMentors ? "M: Codex/Mentors" : "M: Codex");
+        }
+
+        hintParts.Add("F1: Playtest");
+        _hintsLabel.Text = string.Join("  |  ", hintParts);
+
+        _topLeftPanel?.ResetSize();
+        _topRightPanel?.ResetSize();
     }
 
     private void BuildUi()
@@ -186,44 +324,57 @@ public partial class ExplorationHud : CanvasLayer
         // ---------------------------------------------------------------------
         // TOP-LEFT: Zone Title + Active Field Leader Portrait & Verb Badge
         // ---------------------------------------------------------------------
-        var topLeftPanel = new PanelContainer
+        _topLeftPanel = new PanelContainer
         {
             Name = "TopLeftLeaderCard",
             Position = new Vector2(14, 12),
-            CustomMinimumSize = new Vector2(332, 0),
+            OffsetLeft = 14,
+            OffsetTop = 12,
+            OffsetRight = 318,
+            CustomMinimumSize = new Vector2(304, 0),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkBegin,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        topLeftPanel.AddThemeStyleboxOverride("panel", CreateCompactHudPanel());
-        _rootControl.AddChild(topLeftPanel);
+        _topLeftPanel.AddThemeStyleboxOverride("panel", CreateCompactHudPanel());
+        _rootControl.AddChild(_topLeftPanel);
 
         var tlVbox = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        tlVbox.AddThemeConstantOverride("separation", 6);
-        topLeftPanel.AddChild(tlVbox);
+        tlVbox.AddThemeConstantOverride("separation", 5);
+        _topLeftPanel.AddChild(tlVbox);
 
-        // Zone Header Row
-        var zoneHeaderRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        zoneHeaderRow.AddThemeConstantOverride("separation", 8);
-        tlVbox.AddChild(zoneHeaderRow);
+        // Zone Header (stacked vertically so long zone names like "Sunken Reliquary of Veyl" never collide with Objective Banner)
+        var zoneHeaderCol = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        zoneHeaderCol.AddThemeConstantOverride("separation", 1);
+        tlVbox.AddChild(zoneHeaderCol);
 
         _zoneNameLabel = new Label
         {
             Text = "Alderbrook Vale",
             Modulate = UiThemeFactory.AntiqueGoldBright,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         _zoneNameLabel.AddThemeFontSizeOverride("font_size", 18);
-        zoneHeaderRow.AddChild(_zoneNameLabel);
+        zoneHeaderCol.AddChild(_zoneNameLabel);
 
         _zoneSubtitleLabel = new Label
         {
             Text = "Register 1 • Pastoral Vale",
             Modulate = UiThemeFactory.TextMuted,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            HorizontalAlignment = HorizontalAlignment.Right,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         _zoneSubtitleLabel.AddThemeFontSizeOverride("font_size", 12);
-        zoneHeaderRow.AddChild(_zoneSubtitleLabel);
+        zoneHeaderCol.AddChild(_zoneSubtitleLabel);
 
         // Leader Info Row
         var leaderRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -251,6 +402,9 @@ public partial class ExplorationHud : CanvasLayer
         {
             Text = "Kael Vyrn (Lv 10)",
             Modulate = UiThemeFactory.TextLight,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         _leaderNameLabel.AddThemeFontSizeOverride("font_size", 15);
@@ -273,46 +427,118 @@ public partial class ExplorationHud : CanvasLayer
         _leaderVerbLabel.AddThemeFontSizeOverride("font_size", 12);
         _leaderVerbBadge.AddChild(_leaderVerbLabel);
 
-        var swapBtn = CreateHudQuickButton("Q/Tab ↻");
-        swapBtn.Pressed += () => OnCycleLeaderClicked?.Invoke();
-        verbRow.AddChild(swapBtn);
+        _swapLeaderButton = CreateHudQuickButton("Q/X ↻");
+        _swapLeaderButton.Name = "BtnSwapLeader";
+        _swapLeaderButton.Pressed += () => OnCycleLeaderClicked?.Invoke();
+        verbRow.AddChild(_swapLeaderButton);
 
         // ---------------------------------------------------------------------
-        // TOP-RIGHT: Delve Strain Gauge + Meal + Haven Ticks + Zenny
+        // TOP-CENTER: 1-Line Current Objective Banner
         // ---------------------------------------------------------------------
-        var topRightPanel = new PanelContainer
+        _objectivePanel = new PanelContainer
+        {
+            Name = "CurrentObjectiveBanner",
+            AnchorLeft = 0.5f,
+            AnchorRight = 0.5f,
+            AnchorTop = 0.0f,
+            AnchorBottom = 0.0f,
+            OffsetLeft = -282,
+            OffsetRight = 282,
+            OffsetTop = 12,
+            OffsetBottom = 50,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _objectivePanel.AddThemeStyleboxOverride("panel", CreateCompactHudPanel(padV: 5));
+        _rootControl.AddChild(_objectivePanel);
+
+        var objRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        objRow.AddThemeConstantOverride("separation", 8);
+        _objectivePanel.AddChild(objRow);
+
+        var objPinBox = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        objPinBox.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.AntiqueGoldBright));
+        objRow.AddChild(objPinBox);
+
+        _objectivePinLabel = new Label
+        {
+            Text = "!",
+            Modulate = UiThemeFactory.AntiqueGoldBright,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            CustomMinimumSize = new Vector2(14, 0),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _objectivePinLabel.AddThemeFontSizeOverride("font_size", 13);
+        objPinBox.AddChild(_objectivePinLabel);
+
+        _objectiveLabel = new Label
+        {
+            Name = "CurrentObjectiveLabel",
+            Text = string.Empty,
+            Modulate = UiThemeFactory.ParchmentLight,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            VerticalAlignment = VerticalAlignment.Center,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _objectiveLabel.AddThemeFontSizeOverride("font_size", 13);
+        objRow.AddChild(_objectiveLabel);
+
+        // ---------------------------------------------------------------------
+        // TOP-RIGHT: Zenny + Mode Pill + Progressive Strain / Meal / Haven Ticks
+        // ---------------------------------------------------------------------
+        _topRightPanel = new PanelContainer
         {
             Name = "TopRightStatusCard",
             AnchorLeft = 1.0f,
             AnchorRight = 1.0f,
+            AnchorTop = 0.0f,
+            AnchorBottom = 0.0f,
+            GrowHorizontal = Control.GrowDirection.Begin,
             OffsetLeft = -336,
             OffsetTop = 12,
             OffsetRight = -14,
-            OffsetBottom = 112,
+            CustomMinimumSize = new Vector2(322, 0),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkBegin,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        topRightPanel.AddThemeStyleboxOverride("panel", CreateCompactHudPanel());
-        _rootControl.AddChild(topRightPanel);
+        _topRightPanel.AddThemeStyleboxOverride("panel", CreateCompactHudPanel());
+        _rootControl.AddChild(_topRightPanel);
 
         var trVbox = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         trVbox.AddThemeConstantOverride("separation", 5);
-        topRightPanel.AddChild(trVbox);
+        _topRightPanel.AddChild(trVbox);
 
-        var strainHeader = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        trVbox.AddChild(strainHeader);
+        var topMetaRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        topMetaRow.AddThemeConstantOverride("separation", 8);
+        trVbox.AddChild(topMetaRow);
 
-        _strainValueLabel = new Label
+        _zennyLabel = new Label
         {
-            Text = "Delve Strain: 0% (Harmonic)",
+            Name = "ZennyLabel",
+            Text = "250z",
+            Modulate = new Color("#FFE28A"),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _strainValueLabel.AddThemeFontSizeOverride("font_size", 13);
-        strainHeader.AddChild(_strainValueLabel);
+        _zennyLabel.AddThemeFontSizeOverride("font_size", 13);
+        topMetaRow.AddChild(_zennyLabel);
+
+        _havenTicksLabel = new Label
+        {
+            Name = "HavenTicksLabel",
+            Text = "Haven Ticks: 0",
+            Modulate = UiThemeFactory.AntiqueGoldBright,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _havenTicksLabel.AddThemeFontSizeOverride("font_size", 13);
+        topMetaRow.AddChild(_havenTicksLabel);
 
         _modeBadge = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         _modeBadge.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.AntiqueGold));
-        strainHeader.AddChild(_modeBadge);
+        topMetaRow.AddChild(_modeBadge);
 
         _modeBadgeLabel = new Label
         {
@@ -323,8 +549,26 @@ public partial class ExplorationHud : CanvasLayer
         _modeBadgeLabel.AddThemeFontSizeOverride("font_size", 11);
         _modeBadge.AddChild(_modeBadgeLabel);
 
+        _strainHeader = new HBoxContainer
+        {
+            Name = "DelveStrainRow",
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        trVbox.AddChild(_strainHeader);
+
+        _strainValueLabel = new Label
+        {
+            Name = "DelveStrainLabel",
+            Text = "Delve Strain: 0% (Harmonic)",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _strainValueLabel.AddThemeFontSizeOverride("font_size", 13);
+        _strainHeader.AddChild(_strainValueLabel);
+
         _strainBar = new ProgressBar
         {
+            Name = "DelveStrainBar",
             MinValue = 0,
             MaxValue = 100,
             Value = 0,
@@ -334,13 +578,13 @@ public partial class ExplorationHud : CanvasLayer
         };
         trVbox.AddChild(_strainBar);
 
-        var metaRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        metaRow.AddThemeConstantOverride("separation", 8);
-        trVbox.AddChild(metaRow);
-
-        _mealBadge = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _mealBadge = new PanelContainer
+        {
+            Name = "ActiveMealBadge",
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
         _mealBadge.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.SlateHover));
-        metaRow.AddChild(_mealBadge);
+        trVbox.AddChild(_mealBadge);
 
         _mealBadgeLabel = new Label
         {
@@ -349,26 +593,6 @@ public partial class ExplorationHud : CanvasLayer
         };
         _mealBadgeLabel.AddThemeFontSizeOverride("font_size", 12);
         _mealBadge.AddChild(_mealBadgeLabel);
-
-        _havenTicksLabel = new Label
-        {
-            Text = "Haven Ticks: 0",
-            Modulate = UiThemeFactory.AntiqueGoldBright,
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            MouseFilter = Control.MouseFilterEnum.Ignore
-        };
-        _havenTicksLabel.AddThemeFontSizeOverride("font_size", 13);
-        metaRow.AddChild(_havenTicksLabel);
-
-        _zennyLabel = new Label
-        {
-            Text = "250z",
-            Modulate = new Color("#FFE28A"),
-            MouseFilter = Control.MouseFilterEnum.Ignore
-        };
-        _zennyLabel.AddThemeFontSizeOverride("font_size", 13);
-        metaRow.AddChild(_zennyLabel);
 
         // ---------------------------------------------------------------------
         // BOTTOM-CENTER: Proximity Context Prompt Pill (Auto-Step Hint)
@@ -429,29 +653,32 @@ public partial class ExplorationHud : CanvasLayer
         bottomRow.AddThemeConstantOverride("separation", 10);
         bottomPanel.AddChild(bottomRow);
 
-        var hintsLabel = new Label
+        _hintsLabel = new Label
         {
-            Text = "WASD/Stick: Move  |  Shift/L2: Free Sprint  |  E: Interact  |  F/Click: Field Strike  |  Q/Tab: Swap Leader  |  C: Camp/Map  |  M: Codex/Mentors  |  F1: Playtest",
+            Text = "WASD/Stick: Move  |  Shift/L2: Sprint  |  E: Interact  |  F/Click: Field Strike  |  F1: Playtest",
             Modulate = UiThemeFactory.TextMuted,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             VerticalAlignment = VerticalAlignment.Center,
             ClipText = true,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        hintsLabel.AddThemeFontSizeOverride("font_size", 12);
-        bottomRow.AddChild(hintsLabel);
+        _hintsLabel.AddThemeFontSizeOverride("font_size", 12);
+        bottomRow.AddChild(_hintsLabel);
 
         _campOrMapButton = CreateHudQuickButton("[C] Campfire");
+        _campOrMapButton.Name = "BtnHudCampOrMap";
         _campOrMapButton.Pressed += () => OnCampOrMapClicked?.Invoke();
         bottomRow.AddChild(_campOrMapButton);
 
-        var mapBtn = CreateHudQuickButton("Map");
-        mapBtn.Pressed += () => OnWorldMapClicked?.Invoke();
-        bottomRow.AddChild(mapBtn);
+        _mapButton = CreateHudQuickButton("Map");
+        _mapButton.Name = "BtnHudMap";
+        _mapButton.Pressed += () => OnWorldMapClicked?.Invoke();
+        bottomRow.AddChild(_mapButton);
 
-        var codexBtn = CreateHudQuickButton("[M] Codex");
-        codexBtn.Pressed += () => OnCodexMentorsClicked?.Invoke();
-        bottomRow.AddChild(codexBtn);
+        _codexButton = CreateHudQuickButton("[M] Codex");
+        _codexButton.Name = "BtnHudCodex";
+        _codexButton.Pressed += () => OnCodexMentorsClicked?.Invoke();
+        bottomRow.AddChild(_codexButton);
     }
 
     private static Button CreateHudQuickButton(string text)

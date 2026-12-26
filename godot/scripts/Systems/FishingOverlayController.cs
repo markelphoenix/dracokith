@@ -61,6 +61,12 @@ public partial class FishingOverlayController : OverlayBase
             return;
         }
 
+        if (GetTree()?.CurrentScene is MainController { DebugOverlay.IsOpen: true })
+        {
+            _reelButtonHeld = false;
+            return;
+        }
+
         _animTime += delta;
         if (_feedbackFlashTimer > 0.0)
         {

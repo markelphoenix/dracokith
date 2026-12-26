@@ -25,9 +25,10 @@ public partial class HeadlessSmokeTest : Node
     private const string SmokeSnapshotSlot = "smoke_test_slot";
 
     private MainController _main = null!;
+    private string _suite = "all";
     private bool _started;
 
-    public void StartSmokeTest(MainController main)
+    public void StartSmokeTest(MainController main, string suite = "all")
     {
         if (_started)
         {
@@ -36,6 +37,7 @@ public partial class HeadlessSmokeTest : Node
 
         _started = true;
         _main = main;
+        _suite = string.IsNullOrWhiteSpace(suite) ? "all" : suite.Trim().ToLowerInvariant();
         _ = RunAllChecksAsync();
     }
 
@@ -46,42 +48,69 @@ public partial class HeadlessSmokeTest : Node
 
         try
         {
-            GD.Print("[SMOKE TEST] Starting Dracokith Godot 4.8 headless runtime integration verification...");
+            GD.Print($"[SMOKE TEST] Starting Dracokith Godot 4.8 headless runtime integration verification (suite='{_suite}')...");
 
             // Wait 1 frame for SceneTree readiness
             await NextFrameAsync();
 
-            // 1. Verify Autoloads & 8 data/*.json tables
-            await VerifyAutoloadsAndDatabaseAsync();
-            passedSteps.Add("1. Autoloads & 8 data/*.json tables + Audio 100 BPM clock");
+            bool runSandbox = _suite is "all" or "sandbox";
+            bool runCombatUx = _suite is "all" or "combat-ux";
+            bool runCampaign = _suite is "all" or "campaign";
 
-            // 2. New Game + Traverse ALL 3 2.5D Zones
-            await VerifyAllThreeZonesAsync();
-            passedSteps.Add("2. TitleScreen + 3 2.5D Zones (PastoralValley, AncientMiniRuins, StarterHaven)");
+            if (runSandbox)
+            {
+                await VerifyAutoloadsAndDatabaseAsync();
+                passedSteps.Add("[sandbox] 1. Autoloads, 8 data/*.json tables (6 story beats) & Audio 100 BPM clock");
 
-            // 3. Field-Leader Cycling (6 heroes), Valley Obstacles, Hidden Shrine & Instant Field-Clear
-            await VerifyExplorationVerbsShrineAndFieldClearAsync();
-            passedSteps.Add("3. 6-Hero Leader Cycle, Field Obstacles, Hidden Shrine & Instant Field-Clear");
+                await VerifyAllThreeZonesAsync();
+                passedSteps.Add("[sandbox] 2. TitleScreen + 3 2.5D Zones (PastoralValley, AncientMiniRuins, StarterHaven)");
 
-            // 4. Live IsometricCombatArena vs boss_aegis_warden
-            await VerifyCombatArenaAndKithLoomAsync();
-            passedSteps.Add("4. IsometricCombatArena (boss_aegis_warden: 3+3, Aspect Loom swap, Kith Siphon, Reserve Vent, Combo Preview, DebugRefresh)");
+                await VerifyExplorationVerbsShrineAndFieldClearAsync();
+                passedSteps.Add("[sandbox] 3. 6-Hero Leader Cycle, Field Obstacles, Hidden Shrine & Instant Field-Clear");
 
-            // 5. All 6 Overlays + Barter + Moral Choice + NG+ Vault
-            await VerifyAllOverlaysAsync();
-            passedSteps.Add("5. All 6 Overlays (campfire, fishing, barter, haven, codex_mentor, world_map, dialogue[moral_choice + ng_plus_vault])");
+                await VerifyCombatArenaAndKithLoomAsync();
+                passedSteps.Add("[sandbox] 4. IsometricCombatArena (boss_aegis_warden: 3+3, Aspect Loom swap, Kith Siphon, Reserve Vent, Combo Preview, DebugRefresh)");
 
-            // 6. F1 PlaytestDebugOverlay, Live JSON Hot-Reload & Disk Snapshot Round-Trip
-            await VerifyDebugOverlayHotReloadAndSnapshotAsync();
-            passedSteps.Add("6. F1 PlaytestDebugOverlay, Live JSON Hot-Reload & Snapshot Round-Trip");
+                await VerifyAllOverlaysAsync();
+                passedSteps.Add("[sandbox] 5. All 6 Overlays (campfire, fishing, barter, haven, codex_mentor, world_map, dialogue[moral_choice + ng_plus_vault])");
+
+                await VerifyDebugOverlayHotReloadAndSnapshotAsync();
+                passedSteps.Add("[sandbox] 6. F1 PlaytestDebugOverlay, Live JSON Hot-Reload & Snapshot Round-Trip");
+            }
+
+            if (runCombatUx)
+            {
+                string[] combatScenarios =
+                [
+                    "combat_stage0_solo",
+                    "combat_stage1_duo",
+                    "combat_stage2_trio_loom",
+                    "combat_stage3_reserve",
+                    "combat_full_6_sandbox"
+                ];
+                await RunProbeScenarioGroupAsync("combat-ux", combatScenarios, passedSteps);
+            }
+
+            if (runCampaign)
+            {
+                string[] campaignScenarios =
+                [
+                    "campaign_full_arc",
+                    "sandbox_and_f1_jump"
+                ];
+                await RunProbeScenarioGroupAsync("campaign", campaignScenarios, passedSteps);
+            }
 
             // Tear down temporary combat/zone/snapshot cleanly and flush deferred frees before quit
-            GameSession.Instance.DeleteSnapshotOnDisk(SmokeSnapshotSlot);
+            GameSession.Instance?.DeleteSnapshotOnDisk(SmokeSnapshotSlot);
+            GameSession.Instance?.DeleteSnapshotOnDisk(HeadlessE2eProbeRunner.CampaignSnapshotSlot);
+            _main.CloseActiveOverlay();
+            _main.DebugOverlay?.CloseDrawer();
             _main.ExitCombatCleanly();
             await NextFrameAsync();
             await NextFrameAsync();
 
-            GD.Print($"[SMOKE TEST PASS] All {passedSteps.Count}/6 runtime integration stages verified cleanly:");
+            GD.Print($"[SMOKE TEST PASS] Suite '{_suite}' — all {passedSteps.Count} runtime verification stages passed cleanly:");
             for (int i = 0; i < passedSteps.Count; i++)
             {
                 GD.Print($"  [OK] {passedSteps[i]}");
@@ -96,6 +125,7 @@ public partial class HeadlessSmokeTest : Node
             try
             {
                 GameSession.Instance?.DeleteSnapshotOnDisk(SmokeSnapshotSlot);
+                GameSession.Instance?.DeleteSnapshotOnDisk(HeadlessE2eProbeRunner.CampaignSnapshotSlot);
             }
             catch
             {
@@ -106,10 +136,55 @@ public partial class HeadlessSmokeTest : Node
         }
         finally
         {
-            // Flush queued frees before terminating SceneTree so ObjectDB reports 0 leaks.
+            try
+            {
+                _main.CloseActiveOverlay();
+                _main.DebugOverlay?.CloseDrawer();
+                _main.ExitCombatCleanly();
+            }
+            catch
+            {
+                // Best-effort cleanup
+            }
+
+            // Flush queued frees and managed RefCounted wrappers before terminating SceneTree so ObjectDB reports 0 leaks.
             await NextFrameAsync();
+            await NextFrameAsync();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
             await NextFrameAsync();
             GetTree().Quit(exitCode);
+        }
+    }
+
+    private async Task RunProbeScenarioGroupAsync(string suiteTag, string[] scenarios, List<string> passedSteps)
+    {
+        var probeRunner = new HeadlessE2eProbeRunner { Name = $"SmokeProbeRunner_{suiteTag}" };
+        AddChild(probeRunner);
+        try
+        {
+            for (int i = 0; i < scenarios.Length; i++)
+            {
+                string scenario = scenarios[i];
+                HeadlessE2eProbeReport report = await probeRunner.ExecuteScenarioAsync(_main, scenario);
+                if (!report.Passed || report.Errors.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        $"[{suiteTag}] Scenario '{scenario}' failed: {string.Join(" | ", report.Errors)}");
+                }
+
+                string metricsNote = report.OpenStageRatioRoot.HasValue
+                    ? $" (party={report.PartyCount}, btns={report.PrimaryRootButtons}/{report.TotalRootButtons}, open={report.OpenStageRatioRoot:0.000}/{report.OpenStageRatioExecuting:0.000})"
+                    : $" (party={report.PartyCount}, stage={report.StageIndex}, beats={report.CompletedBeats.Count})";
+                passedSteps.Add($"[{suiteTag}] {scenario}{metricsNote}");
+            }
+        }
+        finally
+        {
+            RemoveChild(probeRunner);
+            probeRunner.QueueFree();
+            await NextFrameAsync();
         }
     }
 
@@ -135,6 +210,7 @@ public partial class HeadlessSmokeTest : Node
         Assert(db.FieldObstacles.Count == 9, $"Expected 9 field obstacles, got {db.FieldObstacles.Count}.");
         Assert(db.ForageNodes.Count == 4, $"Expected 4 forage nodes, got {db.ForageNodes.Count}.");
         Assert(db.AspectShrines.Count == 1, $"Expected 1 aspect shrine, got {db.AspectShrines.Count}.");
+        Assert(db.StoryBeats.Count == 6, $"Expected 6 story beats, got {db.StoryBeats.Count}.");
 
         ProceduralAudioEngine audio = ProceduralAudioEngine.Instance
             ?? throw new InvalidOperationException("ProceduralAudioEngine autoload instance is null.");
@@ -163,7 +239,11 @@ public partial class HeadlessSmokeTest : Node
 
     private async Task VerifyAllThreeZonesAsync()
     {
-        GameSession.Instance.StartNewGame(DifficultyPreset.Normal, ngPlus: false);
+        _main.ClearPendingStoryBeats();
+        GameSession.Instance.StartNewGame(
+            DifficultyPreset.Normal,
+            ngPlus: false,
+            startMode: GameStartMode.VerticalSliceSandbox);
 
         // Zone 1: Pastoral Valley
         _main.TransitionToZone("zone_pastoral_valley", "default");

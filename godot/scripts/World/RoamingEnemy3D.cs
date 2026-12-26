@@ -43,6 +43,10 @@ public partial class RoamingEnemy3D : Node3D
 
     public string? RequiredObstacleId { get; private set; }
 
+    public string? DespawnWhenBeatCompletedId { get; private set; }
+
+    public bool StoryCampaignOnly { get; private set; }
+
     public float PatrolSpeed { get; set; } = 2.15f;
 
     public float ChaseSpeed { get; set; } = 3.55f;
@@ -61,10 +65,15 @@ public partial class RoamingEnemy3D : Node3D
         string packId,
         Vector3 homePosition,
         Vector3[]? patrolOffsets = null,
-        string? requiredObstacleId = null)
+        string? requiredObstacleId = null,
+        string? despawnWhenBeatCompletedId = null,
+        bool storyCampaignOnly = false,
+        float? aggroRadiusOverride = null)
     {
         PackId = packId;
         RequiredObstacleId = requiredObstacleId;
+        DespawnWhenBeatCompletedId = despawnWhenBeatCompletedId;
+        StoryCampaignOnly = storyCampaignOnly;
         Position = homePosition;
         Name = $"RoamingPack_{packId}";
 
@@ -89,6 +98,11 @@ public partial class RoamingEnemy3D : Node3D
             ChaseSpeed = 2.10f;
             AggroRadius = 5.4f;
             ContactRadius = 2.05f;
+        }
+
+        if (aggroRadiusOverride.HasValue)
+        {
+            AggroRadius = aggroRadiusOverride.Value;
         }
 
         BuildVisuals();
@@ -198,7 +212,12 @@ public partial class RoamingEnemy3D : Node3D
             return;
         }
 
-        IsDefeated = session.State.WorldSlice.DefeatedPackIds.Contains(PackId);
+        bool hiddenByProgression =
+            (StoryCampaignOnly && session.State.Progression.StartMode == GameStartMode.VerticalSliceSandbox) ||
+            (!string.IsNullOrWhiteSpace(DespawnWhenBeatCompletedId) &&
+             session.State.Progression.IsBeatCompleted(DespawnWhenBeatCompletedId));
+
+        IsDefeated = session.State.WorldSlice.DefeatedPackIds.Contains(PackId) || hiddenByProgression;
         _canInstantClear = !IsDefeated && session.CanInstantFieldClear(PackId);
         _isSealedByObstacle = !string.IsNullOrWhiteSpace(RequiredObstacleId) &&
                               !session.State.WorldSlice.ClearedObstacleIds.Contains(RequiredObstacleId);

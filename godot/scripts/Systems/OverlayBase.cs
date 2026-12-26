@@ -16,6 +16,11 @@ public abstract partial class OverlayBase : Control
     private bool _suppressStateRefresh;
     private Control? _pendingFocusTarget;
 
+    protected ColorRect? _shellBackdrop;
+    protected MarginContainer? _shellOuterMargin;
+    protected PanelContainer? _shellMainFrame;
+    protected Button? _shellCloseButton;
+
     [Signal]
     public delegate void OverlayClosedEventHandler();
 
@@ -106,6 +111,7 @@ public abstract partial class OverlayBase : Control
         }
 
         OnOverlayClosing();
+        _pendingFocusTarget = null;
         IsOverlayOpen = false;
         Visible = false;
         EmitSignal(SignalName.OverlayClosed);
@@ -194,6 +200,68 @@ public abstract partial class OverlayBase : Control
         }
     }
 
+    /// <summary>
+    /// Ensures keyboard/gamepad focus resides on a valid, visible, enabled control inside this overlay.
+    /// Called when a higher-priority modal (such as the F1 Debug Overlay) closes over an open overlay
+    /// whose previously focused dynamic control may have been rebuilt or hidden.
+    /// </summary>
+    public void EnsureFocusInsideOverlay()
+    {
+        if (!Visible || !IsOverlayOpen || IsDebugOverlayOpen())
+        {
+            return;
+        }
+
+        Control? currentOwner = GetViewport()?.GuiGetFocusOwner();
+        if (IsValidFocusableControlInOverlay(currentOwner))
+        {
+            _pendingFocusTarget = null;
+            return;
+        }
+
+        Control? candidate = null;
+        if (IsValidFocusableControlInOverlay(_pendingFocusTarget))
+        {
+            candidate = _pendingFocusTarget;
+        }
+        else
+        {
+            Control? initial = GetInitialFocusControl();
+            if (IsValidFocusableControlInOverlay(initial))
+            {
+                candidate = initial;
+            }
+            else if (IsValidFocusableControlInOverlay(_shellCloseButton))
+            {
+                candidate = _shellCloseButton;
+            }
+        }
+
+        _pendingFocusTarget = null;
+        if (candidate is not null)
+        {
+            candidate.GrabFocus();
+        }
+    }
+
+    private bool IsDebugOverlayOpen() =>
+        GetTree()?.CurrentScene is MainController { DebugOverlay.IsOpen: true };
+
+    private bool IsValidFocusableControlInOverlay(Control? control)
+    {
+        if (control is null ||
+            !GodotObject.IsInstanceValid(control) ||
+            !control.IsInsideTree() ||
+            !control.IsVisibleInTree() ||
+            control.FocusMode == FocusModeEnum.None ||
+            (!ReferenceEquals(control, this) && !IsAncestorOf(control)))
+        {
+            return false;
+        }
+
+        return control is not BaseButton { Disabled: true };
+    }
+
     private void ApplyPendingFocus()
     {
         if (!Visible || !IsOverlayOpen)
@@ -201,7 +269,15 @@ public abstract partial class OverlayBase : Control
             return;
         }
 
-        TryGrabFocusSafe(_pendingFocusTarget);
+        if (IsDebugOverlayOpen())
+        {
+            // Keep _pendingFocusTarget cached so dynamically rebuilt controls can receive focus once F1 closes.
+            return;
+        }
+
+        Control? target = _pendingFocusTarget;
+        _pendingFocusTarget = null;
+        TryGrabFocusSafe(target);
     }
 
     protected static void TryGrabFocusSafe(Control? control)
@@ -210,7 +286,8 @@ public abstract partial class OverlayBase : Control
             GodotObject.IsInstanceValid(control) &&
             control.IsInsideTree() &&
             control.IsVisibleInTree() &&
-            control.FocusMode != FocusModeEnum.None)
+            control.FocusMode != FocusModeEnum.None &&
+            control is not BaseButton { Disabled: true })
         {
             control.GrabFocus();
         }
@@ -292,6 +369,7 @@ public abstract partial class OverlayBase : Control
         };
         backdrop.SetAnchorsPreset(LayoutPreset.FullRect);
         AddChild(backdrop);
+        _shellBackdrop = backdrop;
 
         var outerMargin = new MarginContainer
         {
@@ -303,6 +381,7 @@ public abstract partial class OverlayBase : Control
         outerMargin.AddThemeConstantOverride("margin_top", marginV);
         outerMargin.AddThemeConstantOverride("margin_bottom", marginV);
         AddChild(outerMargin);
+        _shellOuterMargin = outerMargin;
 
         var frame = new PanelContainer
         {
@@ -311,6 +390,7 @@ public abstract partial class OverlayBase : Control
             SizeFlagsVertical = SizeFlags.ExpandFill
         };
         outerMargin.AddChild(frame);
+        _shellMainFrame = frame;
 
         var mainVBox = new VBoxContainer
         {
@@ -386,6 +466,7 @@ public abstract partial class OverlayBase : Control
             CloseOverlay();
         };
         rightHeader.AddChild(closeButton);
+        _shellCloseButton = closeButton;
 
         mainVBox.AddChild(new HSeparator());
 
@@ -397,6 +478,21 @@ public abstract partial class OverlayBase : Control
         };
         bodyRoot.AddThemeConstantOverride("separation", 8);
         mainVBox.AddChild(bodyRoot);
+    }
+
+    protected void SetShellVisible(bool visible, bool blockUnderlyingClicks = true)
+    {
+        if (_shellBackdrop is not null && GodotObject.IsInstanceValid(_shellBackdrop))
+        {
+            _shellBackdrop.Visible = visible;
+        }
+
+        if (_shellOuterMargin is not null && GodotObject.IsInstanceValid(_shellOuterMargin))
+        {
+            _shellOuterMargin.Visible = visible;
+        }
+
+        MouseFilter = blockUnderlyingClicks ? MouseFilterEnum.Stop : MouseFilterEnum.Pass;
     }
 
     protected static PanelContainer CreateStyledCard(
