@@ -33,6 +33,7 @@ from tests.e2e.registry import feature
 def _require_probe_payload(case: E2ETestCase, scenario: str, *, is_combat: bool = True) -> dict[str, Any]:
     res = case.probes.run_godot_probe(scenario)
     case.assertEqual(res.command.returncode, 0, f"--e2e-probe={scenario} failed:\n{res.command.combined_output}")
+    assert_no_godot_runtime_leaks(res.command.combined_output, scenario)
     assert_probe_schema_and_pass(res.payload, scenario, is_combat=is_combat)
     assert res.payload is not None
     return res.payload
@@ -108,6 +109,8 @@ class Tier1F09OpenStageDeclutterTests(E2ETestCase):
     def test_t1_f09_combat_ux_smoke_suite_passes_declutter_checks(self) -> None:
         res = self.probes.run_godot_smoke("combat-ux")
         self.assertEqual(res.returncode, 0, f"--smoke-test=combat-ux failed:\n{res.combined_output}")
+        self.assertIn("[SMOKE TEST PASS] Suite 'combat-ux'", res.combined_output)
+        assert_no_godot_runtime_leaks(res.combined_output, "--smoke-test=combat-ux")
 
 
 class Tier1F10SixStateFsmTests(E2ETestCase):
@@ -260,6 +263,8 @@ class Tier1F11TargetingAndQuickInspectTests(E2ETestCase):
         p = _require_probe_payload(self, "combat_full_6_sandbox")
         smoke = self.probes.run_godot_smoke("combat-ux")
         self.assertEqual(smoke.returncode, 0, smoke.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'combat-ux'", smoke.combined_output)
+        assert_no_godot_runtime_leaks(smoke.combined_output, "--smoke-test=combat-ux")
         self.assertFalse(p["has_permanent_sidebars"])
         self.assertTrue(p["passed"])
 

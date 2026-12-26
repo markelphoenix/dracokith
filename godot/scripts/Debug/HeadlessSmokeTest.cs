@@ -99,6 +99,7 @@ public partial class HeadlessSmokeTest : Node
                     "sandbox_and_f1_jump"
                 ];
                 await RunProbeScenarioGroupAsync("campaign", campaignScenarios, passedSteps);
+                await VerifyInstantFieldClearStoryBeatTriggerAsync();
             }
 
             // Tear down temporary combat/zone/snapshot cleanly and flush deferred frees before quit
@@ -561,9 +562,155 @@ public partial class HeadlessSmokeTest : Node
         bool deleted = session.DeleteSnapshotOnDisk(SmokeSnapshotSlot);
         Assert(deleted, $"Failed to delete temporary snapshot '{SmokeSnapshotSlot}'.");
 
+        VerifyCanvasLayerVisibilitySemantics();
+
         debug.CloseDrawer();
         await NextFrameAsync();
         Assert(!debug.IsOpen, "PlaytestDebugOverlay failed to close.");
+    }
+
+    private void VerifyCanvasLayerVisibilitySemantics()
+    {
+        var hiddenRoot3D = new Node3D { Name = "SmokeHiddenNode3D", Visible = false };
+        var outerHiddenLayer = new CanvasLayer { Name = "SmokeOuterHiddenLayer", Visible = false };
+        var owningLayer = new CanvasLayer { Name = "SmokeOwningLayer", Visible = true };
+        var testControl = new Control { Name = "SmokeCanvasLayerTestControl", Visible = true };
+
+        try
+        {
+            _main.AddChild(hiddenRoot3D);
+            hiddenRoot3D.AddChild(outerHiddenLayer);
+            outerHiddenLayer.AddChild(owningLayer);
+            owningLayer.AddChild(testControl);
+
+            Assert(
+                HeadlessE2eProbeRunner.IsControlEffectivelyVisibleInTree(testControl),
+                "B-H02 regression: Control inside visible CanvasLayer under hidden Node3D/outer CanvasLayer must evaluate as effectively visible.");
+
+            owningLayer.Visible = false;
+            Assert(
+                !HeadlessE2eProbeRunner.IsControlEffectivelyVisibleInTree(testControl),
+                "B-H02 regression: Control must evaluate as hidden once its owning CanvasLayer is hidden.");
+        }
+        finally
+        {
+            if (GodotObject.IsInstanceValid(hiddenRoot3D))
+            {
+                hiddenRoot3D.GetParent()?.RemoveChild(hiddenRoot3D);
+                hiddenRoot3D.Free();
+            }
+        }
+    }
+
+    private async Task VerifyInstantFieldClearStoryBeatTriggerAsync()
+    {
+        GameSession session = GameSession.Instance;
+        try
+        {
+            _main.CloseActiveOverlay();
+            _main.DebugOverlay?.CloseDrawer();
+            _main.ExitCombatCleanly();
+            _main.ClearPendingStoryBeats();
+            await NextFrameAsync();
+
+            session.StartNewGame(DifficultyPreset.Normal, ngPlus: false, startMode: GameStartMode.StoryCampaign);
+            _main.TransitionToZone(MicroContinentEngine.ValleyZoneId, "default");
+            await NextFrameAsync();
+            await NextFrameAsync();
+
+            Assert(
+                _main.ActiveOverlay is DialogueBondOverlayController beat0Dlg &&
+                beat0Dlg.IsOverlayOpen &&
+                string.Equals(beat0Dlg.ActiveStoryBeatId, "beat_00_valley_arrival", StringComparison.Ordinal),
+                "C2-M01 regression check: beat_00_valley_arrival did not open on Stage-0 Valley arrival.");
+
+            await CompleteActiveStoryDialogueAsync("beat_00_valley_arrival");
+            Assert(
+                session.State.Progression.IsBeatCompleted("beat_00_valley_arrival"),
+                "C2-M01 regression check: beat_00_valley_arrival did not complete.");
+            Assert(
+                session.State.Party.Heroes.Count == 1 && !session.State.Party.HasHero("hero_torin"),
+                $"C2-M01 regression check: expected solo Kael before Instant Field-Clear, got {session.State.Party.Heroes.Count} heroes.");
+
+            PastoralValleyController valley = _main.ActiveZone as PastoralValleyController
+                ?? throw new InvalidOperationException("C2-M01 regression check: PastoralValleyController is not active.");
+
+            // Boost Stage-0 Kael to Lv 20 so pack_valley_scout (Lv 8) qualifies for Instant Field-Clear (+12 delta >= +8).
+            session.DebugSetPartyLevel(20);
+            valley.RefreshWorldState();
+            await NextFrameAsync();
+
+            RoamingEnemy3D scout = valley.FindRoamingPack("pack_valley_scout")
+                ?? throw new InvalidOperationException("C2-M01 regression check: pack_valley_scout RoamingEnemy3D missing.");
+            Assert(scout.CanBeFieldStruck, "C2-M01 regression check: pack_valley_scout must be strikeable at Stage 0.");
+            Assert(
+                session.CanInstantFieldClear("pack_valley_scout"),
+                "C2-M01 regression check: Lv 20 Kael must qualify for Instant Field-Clear on pack_valley_scout.");
+
+            // Position Kael within close-range Field-Strike sweep (1.65 <= 2.1) outside body contact radius (1.35) and strike.
+            valley.Player.GlobalPosition = scout.GlobalPosition + new Vector3(-1.65f, 0.0f, 0.0f);
+            valley.Player.TriggerFieldStrike();
+            await NextFrameAsync();
+            await NextFrameAsync();
+
+            Assert(
+                session.State.WorldSlice.DefeatedPackIds.Contains("pack_valley_scout"),
+                "C2-M01 regression check: pack_valley_scout was not marked defeated after Instant Field-Clear.");
+            Assert(
+                !_main.IsInCombat,
+                "C2-M01 regression check: Instant Field-Clear of pack_valley_scout must not launch combat.");
+            Assert(
+                _main.ActiveOverlay is DialogueBondOverlayController beat1Dlg &&
+                beat1Dlg.IsOverlayOpen &&
+                string.Equals(beat1Dlg.ActiveStoryBeatId, "beat_01_recruit_torin", StringComparison.Ordinal),
+                $"C2-M01 regression: Instant Field-Clear of pack_valley_scout failed to trigger beat_01_recruit_torin (overlay={_main.ActiveOverlay?.OverlayId ?? "null"}, beat={(_main.ActiveOverlay as DialogueBondOverlayController)?.ActiveStoryBeatId ?? "none"}).");
+
+            await CompleteActiveStoryDialogueAsync("beat_01_recruit_torin");
+            Assert(
+                session.State.Progression.IsBeatCompleted("beat_01_recruit_torin"),
+                "C2-M01 regression check: beat_01_recruit_torin did not complete.");
+            Assert(
+                session.State.Party.HasHero("hero_torin") && session.State.Party.Heroes.Count == 2,
+                $"C2-M01 regression check: completing beat_01_recruit_torin did not recruit hero_torin (party={session.State.Party.Heroes.Count}).");
+        }
+        finally
+        {
+            _main.CloseActiveOverlay();
+            _main.DebugOverlay?.CloseDrawer();
+            _main.ExitCombatCleanly();
+            _main.ClearPendingStoryBeats();
+            await NextFrameAsync();
+        }
+    }
+
+    private async Task CompleteActiveStoryDialogueAsync(string expectedBeatId)
+    {
+        int safety = 0;
+        while (_main.ActiveOverlay is DialogueBondOverlayController activeDlg &&
+               activeDlg.IsOverlayOpen &&
+               safety < 32)
+        {
+            Assert(
+                string.Equals(activeDlg.ActiveStoryBeatId, expectedBeatId, StringComparison.Ordinal),
+                $"Expected active story beat '{expectedBeatId}', got '{activeDlg.ActiveStoryBeatId}'.");
+            Input.ParseInputEvent(new InputEventAction
+            {
+                Action = GameSession.InputActions.Interact,
+                Pressed = true,
+                Strength = 1.0f
+            });
+            await NextFrameAsync();
+            Input.ParseInputEvent(new InputEventAction
+            {
+                Action = GameSession.InputActions.Interact,
+                Pressed = false,
+                Strength = 0.0f
+            });
+            await NextFrameAsync();
+            safety++;
+        }
+
+        Assert(_main.ActiveOverlay is null, $"Story beat '{expectedBeatId}' overlay did not close cleanly after input.");
     }
 
     private async Task NextFrameAsync()

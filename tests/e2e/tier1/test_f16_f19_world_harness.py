@@ -29,6 +29,7 @@ from tests.e2e.registry import feature
 def _require_probe(case: E2ETestCase, scenario: str, *, is_combat: bool) -> dict[str, Any]:
     res = case.probes.run_godot_probe(scenario)
     case.assertEqual(res.command.returncode, 0, f"--e2e-probe={scenario} failed:\n{res.command.combined_output}")
+    assert_no_godot_runtime_leaks(res.command.combined_output, scenario)
     assert_probe_schema_and_pass(res.payload, scenario, is_combat=is_combat)
     assert res.payload is not None
     return res.payload
@@ -90,6 +91,8 @@ class Tier1F16TitleSplitAndStageJumperTests(E2ETestCase):
         res = self.probes.run_godot_smoke("sandbox")
         self.assertEqual(res.returncode, 0, f"sandbox smoke suite failed:\n{res.combined_output}")
         self.assertNotIn("[SMOKE TEST FAIL]", res.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'sandbox'", res.combined_output)
+        assert_no_godot_runtime_leaks(res.combined_output, "--smoke-test=sandbox")
         self.assertGreater(len(res.combined_output.strip()), 0)
 
     @feature(
@@ -141,6 +144,8 @@ class Tier1F17OverworldStoryLoopTests(E2ETestCase):
         res = self.probes.run_godot_smoke("campaign")
         self.assertEqual(res.returncode, 0, f"campaign smoke suite failed:\n{res.combined_output}")
         self.assertNotIn("[SMOKE TEST FAIL]", res.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'campaign'", res.combined_output)
+        assert_no_godot_runtime_leaks(res.combined_output, "--smoke-test=campaign")
         self.assertGreater(len(res.combined_output.strip()), 0)
 
     @feature(
@@ -302,6 +307,8 @@ class Tier1F19HeadlessHarnessTests(E2ETestCase):
     def test_t1_f19_smoke_test_all_suites_exits_zero_cleanly(self) -> None:
         res = self.probes.run_godot_smoke("all")
         self.assertEqual(res.returncode, 0, res.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'all'", res.combined_output)
+        assert_no_godot_runtime_leaks(res.combined_output, "--smoke-test")
 
     @feature(
         "F19",
@@ -314,6 +321,8 @@ class Tier1F19HeadlessHarnessTests(E2ETestCase):
         self.assertIn("--smoke-test=combat-ux", res.cmd)
         self.assertEqual(res.returncode, 0, res.combined_output)
         self.assertNotIn("[SMOKE TEST FAIL]", res.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'combat-ux'", res.combined_output)
+        assert_no_godot_runtime_leaks(res.combined_output, "--smoke-test=combat-ux")
 
     @feature(
         "F19",
@@ -326,6 +335,8 @@ class Tier1F19HeadlessHarnessTests(E2ETestCase):
         self.assertIn("--smoke-test=campaign", res.cmd)
         self.assertEqual(res.returncode, 0, res.combined_output)
         self.assertNotIn("[SMOKE TEST FAIL]", res.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'campaign'", res.combined_output)
+        assert_no_godot_runtime_leaks(res.combined_output, "--smoke-test=campaign")
 
     @feature(
         "F19",
@@ -338,6 +349,8 @@ class Tier1F19HeadlessHarnessTests(E2ETestCase):
         self.assertIn("--smoke-test=sandbox", res.cmd)
         self.assertEqual(res.returncode, 0, res.combined_output)
         self.assertNotIn("[SMOKE TEST FAIL]", res.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'sandbox'", res.combined_output)
+        assert_no_godot_runtime_leaks(res.combined_output, "--smoke-test=sandbox")
 
     @feature(
         "F19",

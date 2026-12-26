@@ -356,7 +356,8 @@ public static class KithResonanceEngine
         CombatState combat,
         string heroId,
         string kithSkillId,
-        GameState? game = null)
+        GameState? game = null,
+        bool checkStrainAvailability = true)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(combat);
@@ -441,7 +442,7 @@ public static class KithResonanceEngine
         }
 
         int requiredStrain = skill?.StrainCost ?? 0;
-        if (skill is not null && !CanPayStrain(combat, game, requiredStrain))
+        if (checkStrainAvailability && skill is not null && !CanPayStrain(combat, game, requiredStrain))
         {
             errors.Add($"Insufficient available Strain ({availableStrain}/{requiredStrain}).");
         }

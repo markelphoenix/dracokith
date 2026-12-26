@@ -374,12 +374,32 @@ public sealed class GameState
         GameState? state = JsonSerializer.Deserialize<GameState>(json, CompactJsonOptions)
             ?? throw new JsonException("Deserialized GameState was null.");
 
+        state.ActiveZoneId = string.IsNullOrWhiteSpace(state.ActiveZoneId)
+            ? "zone_pastoral_valley"
+            : state.ActiveZoneId;
         state.Party ??= new PartyState();
         state.Mentors ??= new MentorProgressState();
+        state.Bonds ??= new BondState();
+        state.Fishing ??= new FishingState();
+        state.Haven ??= new HavenState();
+        state.WorldSlice ??= new WorldSliceState();
+        state.Telemetry ??= new TelemetryLog();
         state.Progression ??= new ProgressionState();
+
+        state.Party.EnsureCollectionsNormalized();
+        state.Mentors.EnsureCollectionsNormalized();
+        state.Bonds.EnsureCollectionsNormalized();
+        state.Fishing.EnsureCollectionsNormalized();
+        state.Haven.EnsureCollectionsNormalized();
+        state.WorldSlice.EnsureCollectionsNormalized();
         state.Progression.EnsureCollectionsNormalized();
+        state.Telemetry.EnsureCollectionsNormalized();
+
         state.Party.EnsureSlotArraysNormalized();
         state.Mentors.EnsureCanonicalMetrics();
+        state.ActiveFieldLeaderIndex = state.Party.Heroes.Count > 0
+            ? Math.Clamp(state.ActiveFieldLeaderIndex, 0, state.Party.Heroes.Count - 1)
+            : 0;
         return state;
     }
 

@@ -26,8 +26,8 @@ def _parse_tiers(raw: str) -> list[int]:
         raise ValueError(f"Invalid --tier value: {raw!r}")
     tiers: list[int] = []
     for p in parts:
-        if p not in ("1", "2", "3", "4"):
-            raise ValueError(f"Invalid tier {p!r}; expected 1, 2, 3, 4, or all")
+        if p not in ("1", "2", "3", "4", "5"):
+            raise ValueError(f"Invalid tier {p!r}; expected 1, 2, 3, 4, 5, or all")
         t = int(p)
         if t not in tiers:
             tiers.append(t)
@@ -60,9 +60,16 @@ def _filter_tests(
 
 def _print_inventory(discovered: Sequence[DiscoveredTest]) -> None:
     summary = summarize_coverage(discovered)
-    print("Dracokith E2E Test Inventory (Opaque-Box 4-Tier Suite)")
+    tc = summary["tier_counts"]
+    has_t5 = tc[5] > 0
+    header_label = (
+        "Dracokith E2E Test Inventory (Tiers 1-4 Opaque-Box + Tier 5 Adversarial)"
+        if has_t5
+        else "Dracokith E2E Test Inventory (Opaque-Box 4-Tier Suite)"
+    )
+    print(header_label)
     print("=" * 78)
-    for tier in (1, 2, 3, 4):
+    for tier in (1, 2, 3, 4, 5):
         tier_items = [d for d in discovered if d.tier == tier]
         if not tier_items:
             continue
@@ -75,20 +82,33 @@ def _print_inventory(discovered: Sequence[DiscoveredTest]) -> None:
 
     print("\n" + "=" * 78)
     print("Per-Feature Coverage Matrix (F01-F19)")
-    print(f"{'ID':<5} {'T1':>4} {'T2':>4} {'T3':>4} {'T4':>4}  Feature")
+    if has_t5:
+        print(f"{'ID':<5} {'T1':>4} {'T2':>4} {'T3':>4} {'T4':>4} {'T5':>4}  Feature")
+    else:
+        print(f"{'ID':<5} {'T1':>4} {'T2':>4} {'T3':>4} {'T4':>4}  Feature")
     print("-" * 78)
     for fid in CANONICAL_FEATURES:
         c1 = summary["t1_per_feature"][fid]
         c2 = summary["t2_per_feature"][fid]
         c3 = summary["t3_per_feature"][fid]
         c4 = summary["t4_per_feature"][fid]
-        print(f"{fid:<5} {c1:>4} {c2:>4} {c3:>4} {c4:>4}  {FEATURE_TITLES[fid]}")
+        if has_t5:
+            c5 = summary["t5_per_feature"][fid]
+            print(f"{fid:<5} {c1:>4} {c2:>4} {c3:>4} {c4:>4} {c5:>4}  {FEATURE_TITLES[fid]}")
+        else:
+            print(f"{fid:<5} {c1:>4} {c2:>4} {c3:>4} {c4:>4}  {FEATURE_TITLES[fid]}")
     print("-" * 78)
-    tc = summary["tier_counts"]
-    print(
-        f"Totals: Tier 1={tc[1]}, Tier 2={tc[2]}, Tier 3={tc[3]} "
-        f"({summary['t3_distinct_pairs']} distinct pairs), Tier 4={tc[4]} | Grand Total={summary['grand_total']}"
-    )
+    if has_t5:
+        print(
+            f"Totals: Tier 1={tc[1]}, Tier 2={tc[2]}, Tier 3={tc[3]} "
+            f"({summary['t3_distinct_pairs']} distinct pairs), Tier 4={tc[4]}, "
+            f"Tier 5={tc[5]} | Grand Total={summary['grand_total']}"
+        )
+    else:
+        print(
+            f"Totals: Tier 1={tc[1]}, Tier 2={tc[2]}, Tier 3={tc[3]} "
+            f"({summary['t3_distinct_pairs']} distinct pairs), Tier 4={tc[4]} | Grand Total={summary['grand_total']}"
+        )
 
 
 def _write_json_report(
@@ -200,7 +220,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tier",
         default="all",
-        help="Tier(s) to run/list: 1, 2, 3, 4, comma-separated (e.g. 1,2), or all (default: all).",
+        help="Tier(s) to run/list: 1, 2, 3, 4, 5, comma-separated (e.g. 1,2,3,4,5), or all (Tiers 1-4; default: all).",
     )
     parser.add_argument(
         "--self-test",

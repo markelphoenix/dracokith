@@ -33,7 +33,7 @@ class TestMetadata:
     features: tuple[str, ...]
     probes: tuple[str, ...]
     summary: str
-    kind: str  # "feature", "combination", or "scenario"
+    kind: str  # "feature", "combination", "scenario", or "adversarial"
 
 
 @dataclass(frozen=True)
@@ -153,16 +153,40 @@ def scenario(
     return decorator
 
 
+def adversarial(
+    feature_ids: Sequence[str],
+    *,
+    probes: Sequence[str],
+    summary: str,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Mark a Tier 5 white-box adversarial hardening unittest method."""
+    fids = _validate_features(tuple(feature_ids), min_count=1, max_count=None)
+    probe_tuple, clean_summary = _validate_probes_and_summary(probes, summary)
+    meta = TestMetadata(
+        tier=5,
+        features=fids,
+        probes=probe_tuple,
+        summary=clean_summary,
+        kind="adversarial",
+    )
+
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+        setattr(fn, "_e2e_meta", meta)
+        return fn
+
+    return decorator
+
+
 def discover_tier_tests(
     tiers: Iterable[int] = (1, 2, 3, 4),
     e2e_root: pathlib.Path | None = None,
 ) -> list[DiscoveredTest]:
-    """Discover all Tier 1-4 unittest.TestCase test methods (strictly excluding selftest)."""
+    """Discover all Tier 1-5 unittest.TestCase test methods (strictly excluding selftest)."""
     root = e2e_root or pathlib.Path(__file__).resolve().parent
     tier_list = sorted({int(t) for t in tiers})
     for t in tier_list:
-        if t not in (1, 2, 3, 4):
-            raise ValueError(f"Invalid tier {t!r}; expected 1, 2, 3, or 4")
+        if t not in (1, 2, 3, 4, 5):
+            raise ValueError(f"Invalid tier {t!r}; expected 1, 2, 3, 4, or 5")
 
     discovered: list[DiscoveredTest] = []
     seen_method_names: dict[str, str] = {}
@@ -199,7 +223,7 @@ def discover_tier_tests(
                     if meta is None:
                         raise ValueError(
                             f"Test method {mod_name}.{cls.__name__}.{method_name} is missing "
-                            f"@feature/@combination/@scenario decorator"
+                            f"@feature/@combination/@scenario/@adversarial decorator"
                         )
                     if meta.tier != tier:
                         raise ValueError(
@@ -227,11 +251,12 @@ def discover_tier_tests(
 
 def summarize_coverage(discovered: Sequence[DiscoveredTest]) -> dict[str, Any]:
     """Compute per-tier and per-feature coverage statistics."""
-    by_tier: dict[int, list[DiscoveredTest]] = {1: [], 2: [], 3: [], 4: []}
+    by_tier: dict[int, list[DiscoveredTest]] = {1: [], 2: [], 3: [], 4: [], 5: []}
     t1_per_feature: dict[str, int] = {f: 0 for f in CANONICAL_FEATURES}
     t2_per_feature: dict[str, int] = {f: 0 for f in CANONICAL_FEATURES}
     t3_per_feature: dict[str, int] = {f: 0 for f in CANONICAL_FEATURES}
     t4_per_feature: dict[str, int] = {f: 0 for f in CANONICAL_FEATURES}
+    t5_per_feature: dict[str, int] = {f: 0 for f in CANONICAL_FEATURES}
     t3_pairs: set[tuple[str, ...]] = set()
 
     for item in discovered:
@@ -249,6 +274,9 @@ def summarize_coverage(discovered: Sequence[DiscoveredTest]) -> dict[str, Any]:
         elif item.tier == 4:
             for f in item.meta.features:
                 t4_per_feature[f] += 1
+        elif item.tier == 5:
+            for f in item.meta.features:
+                t5_per_feature[f] += 1
 
     return {
         "tier_counts": {t: len(items) for t, items in by_tier.items()},
@@ -257,6 +285,7 @@ def summarize_coverage(discovered: Sequence[DiscoveredTest]) -> dict[str, Any]:
         "t2_per_feature": t2_per_feature,
         "t3_per_feature": t3_per_feature,
         "t4_per_feature": t4_per_feature,
+        "t5_per_feature": t5_per_feature,
         "t3_distinct_pairs": len(t3_pairs),
     }
 
@@ -348,7 +377,22 @@ def _is_assertion_call(call: ast.Call) -> tuple[bool, bool]:
     if name in ("assertTrue", "assertFalse") and call.args:
         if _is_constant_expr(call.args[0]):
             return True, True
-    if name in ("assertEqual", "assertNotEqual", "assertIs", "assertIsNot", "assertIn", "assertNotIn") and len(call.args) >= 2:
+    if (
+        name
+        in (
+            "assertEqual",
+            "assertNotEqual",
+            "assertIs",
+            "assertIsNot",
+            "assertIn",
+            "assertNotIn",
+            "assertGreater",
+            "assertGreaterEqual",
+            "assertLess",
+            "assertLessEqual",
+        )
+        and len(call.args) >= 2
+    ):
         if _is_constant_expr(call.args[0]) and _is_constant_expr(call.args[1]):
             return True, True
         if ast.dump(call.args[0]) == ast.dump(call.args[1]):
@@ -368,13 +412,13 @@ def _strip_docstring_stmts(body: list[ast.stmt]) -> list[ast.stmt]:
 
 
 def audit_ast_integrity(e2e_root: pathlib.Path | None = None) -> list[str]:
-    """Audit all tier1..tier4 test modules and harness.py via AST for integrity violations."""
+    """Audit all tier1..tier5 test modules and harness.py via AST for integrity violations."""
     root = e2e_root or pathlib.Path(__file__).resolve().parent
     violations: list[str] = []
     normalized_bodies: dict[str, str] = {}
 
     tier_files: list[pathlib.Path] = []
-    for t in (1, 2, 3, 4):
+    for t in (1, 2, 3, 4, 5):
         tier_dir = root / f"tier{t}"
         if tier_dir.is_dir():
             tier_files.extend(sorted(tier_dir.glob("*.py")))

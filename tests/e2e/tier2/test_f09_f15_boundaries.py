@@ -30,6 +30,7 @@ from tests.e2e.registry import feature
 def _combat_probe(case: E2ETestCase, scenario: str) -> dict[str, Any]:
     res = case.probes.run_godot_probe(scenario)
     case.assertEqual(res.command.returncode, 0, f"--e2e-probe={scenario} failed:\n{res.command.combined_output}")
+    assert_no_godot_runtime_leaks(res.command.combined_output, scenario)
     assert_probe_schema_and_pass(res.payload, scenario, is_combat=True)
     assert res.payload is not None
     return res.payload

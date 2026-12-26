@@ -487,6 +487,7 @@ public abstract partial class ZoneBase3D : Node3D
                         $"★ INSTANT CLEAR!\n+{res.ExpAwardedPerHero} EXP • +1 Haven Tick",
                         UiThemeFactory.AntiqueGoldBright);
                     Hud.Refresh();
+                    session.EvaluateAndTriggerStoryBeats(StoryBeatTriggerType.OnPackDefeated, targetEnemy.PackId);
                     return;
                 }
             }

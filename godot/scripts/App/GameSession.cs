@@ -1051,14 +1051,12 @@ public partial class GameSession : Node
 
     private void SyncActiveCombatProgressionFlags()
     {
-        if (ActiveCombat is null || State is null)
+        if (ActiveCombat is null || State is null || Db is null)
         {
             return;
         }
 
-        ActiveCombat.AllowReserveLanes = State.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes);
-        ActiveCombat.AllowElementalCombos = State.Progression.HasFeature(CanonicalFeatureFlags.ElementalCombos);
-        ActiveCombat.AllowKithResonance = State.Progression.HasFeature(CanonicalFeatureFlags.KithResonance);
+        PlaytestDebugService.SyncActiveCombatPartyRosterAndProgression(State, Db, ActiveCombat);
     }
 
     // =========================================================================
@@ -1251,20 +1249,7 @@ public partial class GameSession : Node
     public void DebugFullRestoreParty(bool clearExhaustion = true, bool clearDelveStrain = false)
     {
         PlaytestDebugService.FullRestoreParty(State, Db, clearExhaustion, clearDelveStrain);
-        if (ActiveCombat is not null)
-        {
-            for (int i = 0; i < ActiveCombat.Heroes.Count; i++)
-            {
-                CombatantState c = ActiveCombat.Heroes[i];
-                c.CurrentHp = c.EffectiveMaxHp;
-                c.CurrentAp = c.MaxAp;
-            }
-
-            if (clearDelveStrain)
-            {
-                ActiveCombat.ActiveStrain = 0;
-            }
-        }
+        PlaytestDebugService.SyncActiveCombatFullRestore(State, Db, ActiveCombat, clearDelveStrain);
 
         EmitSignal(SignalName.StateChanged);
         ShowToast("[F1] Party HP/AP fully restored.");
@@ -1328,6 +1313,7 @@ public partial class GameSession : Node
     public void DebugSetPartyLevel(int targetLevel)
     {
         PlaytestDebugService.SetPartyLevel(State, Db, targetLevel);
+        PlaytestDebugService.SyncActiveCombatPartyStats(State, Db, ActiveCombat, restoreFullHpAp: true);
         EmitSignal(SignalName.StateChanged);
         ShowToast($"[F1] Party level set to Lv {targetLevel}.");
     }
@@ -1389,6 +1375,7 @@ public partial class GameSession : Node
     public DifficultyPreset DebugSetDifficulty(DifficultyPreset preset)
     {
         DifficultyPreset result = PlaytestDebugService.SetDifficulty(State, preset);
+        PlaytestDebugService.SyncActiveCombatDifficulty(State, ActiveCombat);
         EmitSignal(SignalName.StateChanged);
         ShowToast($"[F1] Difficulty set to {result}.");
         return result;
@@ -1397,6 +1384,7 @@ public partial class GameSession : Node
     public DifficultyPreset DebugCycleDifficulty()
     {
         DifficultyPreset result = PlaytestDebugService.CycleDifficulty(State);
+        PlaytestDebugService.SyncActiveCombatDifficulty(State, ActiveCombat);
         EmitSignal(SignalName.StateChanged);
         ShowToast($"[F1] Difficulty -> {result}.");
         return result;

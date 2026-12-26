@@ -1,4 +1,6 @@
+using Dracokith.Core.Combat;
 using Dracokith.Core.Data;
+using Dracokith.Core.Dragon;
 using Dracokith.Core.MetaLoops;
 using Dracokith.Core.Models;
 using Dracokith.Core.Progression;
@@ -124,13 +126,41 @@ public sealed class PlaytestDebugService
     }
 
     /// <summary>
-    /// Sets live in-combat active Strain percentage, clamped to [0..100].
+    /// Sets live in-combat active Strain percentage, clamped to [0..100], and reconciles
+    /// queued Strain-spending orders and <see cref="CombatState.ReservedStrain"/> so
+    /// <see cref="CombatState.ReservedStrain"/> never exceeds <see cref="CombatState.ActiveStrain"/>.
     /// </summary>
     public static int SetActiveStrain(CombatState combat, int strainPercent)
     {
         ArgumentNullException.ThrowIfNull(combat);
         int clamped = Math.Clamp(strainPercent, 0, 100);
         combat.ActiveStrain = clamped;
+
+        if (combat.ReservedStrain > combat.ActiveStrain)
+        {
+            if (combat.QueuedReserveVent is { ReservedStrainCost: > 0 } queuedVent)
+            {
+                combat.ReservedStrain = Math.Max(0, combat.ReservedStrain - queuedVent.ReservedStrainCost);
+                combat.QueuedReserveVent = null;
+            }
+
+            if (combat.QueuedFrontOrders is not null)
+            {
+                for (int s = combat.QueuedFrontOrders.Length - 1;
+                     s >= 0 && combat.ReservedStrain > combat.ActiveStrain;
+                     s--)
+                {
+                    if (combat.QueuedFrontOrders[s] is { ReservedStrainCost: > 0 } order)
+                    {
+                        combat.ReservedStrain = Math.Max(0, combat.ReservedStrain - order.ReservedStrainCost);
+                        combat.QueuedFrontOrders[s] = null;
+                    }
+                }
+            }
+
+            combat.ReservedStrain = Math.Clamp(combat.ReservedStrain, 0, combat.ActiveStrain);
+        }
+
         return clamped;
     }
 
@@ -593,7 +623,10 @@ public sealed class PlaytestDebugService
             return false;
         }
 
+        game.WorldSlice.EnsureCollectionsNormalized();
         game.WorldSlice.MoralChoicesByNode.Remove(choice.Id);
+        game.WorldSlice.ClaimedMoralChoiceBondNodeIds.Remove(choice.Id);
+        game.WorldSlice.ClaimedMoralChoiceRewardsByNode.Remove(choice.Id);
         for (int i = 0; i < choice.Options.Count; i++)
         {
             MoralChoiceOptionDefinition option = choice.Options[i];
@@ -605,6 +638,322 @@ public sealed class PlaytestDebugService
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Synchronizes an active <see cref="CombatState"/> difficulty preset with <see cref="GameState.DifficultyPreset"/>
+    /// so mid-combat F1 difficulty switches immediately take effect (including Ironbound Collapse).
+    /// </summary>
+    public static void SyncActiveCombatDifficulty(GameState game, CombatState? combat)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        if (combat is null)
+        {
+            return;
+        }
+
+        combat.DifficultyPreset = game.DifficultyPreset;
+    }
+
+    /// <summary>
+    /// Synchronizes an active <see cref="CombatState"/> after <see cref="FullRestoreParty"/>: clears
+    /// <see cref="DragonTransformState.IsDrained"/> and <see cref="StatusId.StatusDrained"/>, recomputes
+    /// hero EffectiveMaxHP/MaxAP (preserving active Dragon scaling), restores full HP/AP, and clears
+    /// active/reserved Strain (plus Strain-costing queued orders) when <paramref name="clearDelveStrain"/> is true.
+    /// </summary>
+    public static void SyncActiveCombatFullRestore(
+        GameState game,
+        BalanceDatabase db,
+        CombatState? combat,
+        bool clearDelveStrain = false)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(db);
+
+        if (combat is null)
+        {
+            return;
+        }
+
+        combat.Dragon.IsDrained = false;
+
+        for (int i = 0; i < combat.Heroes.Count; i++)
+        {
+            CombatantState c = combat.Heroes[i];
+            c.Statuses.RemoveAll(s => s.StatusId == StatusId.StatusDrained);
+
+            HeroRuntimeState? runtime = game.Party.GetHero(c.DefinitionId);
+            if (runtime is not null)
+            {
+                HeroCombatStatSnapshot snap = HeroStatCalculator.ComputeCombatSnapshot(
+                    db, game, runtime, combat, combatant: c, includeFormation: false, includeRelayInheritance: false);
+
+                c.MaxHp = snap.BaseStats.Hp + snap.EquipmentBonuses.Hp;
+                if (c.IsDragon && combat.Dragon.IsActive)
+                {
+                    combat.Dragon.HumanSavedMaxHp = snap.HumanEffectiveMaxHp;
+                    combat.Dragon.DragonMaxHp = snap.EffectiveMaxHp;
+                    c.EffectiveMaxHp = snap.EffectiveMaxHp;
+                    c.CurrentHp = c.EffectiveMaxHp;
+                    combat.Dragon.DragonCurrentHp = c.CurrentHp;
+                }
+                else
+                {
+                    c.EffectiveMaxHp = snap.HumanEffectiveMaxHp;
+                    c.CurrentHp = c.EffectiveMaxHp;
+                }
+
+                c.MaxAp = snap.EffectiveMaxAp;
+                c.CurrentAp = c.MaxAp;
+            }
+            else
+            {
+                c.CurrentHp = c.EffectiveMaxHp;
+                c.CurrentAp = c.MaxAp;
+            }
+        }
+
+        if (combat.Dragon.IsActive && !string.IsNullOrWhiteSpace(combat.Dragon.BondPartnerId))
+        {
+            combat.Dragon.BondPartnerSavedHpPct = 1.0;
+        }
+
+        if (clearDelveStrain)
+        {
+            combat.ActiveStrain = 0;
+            combat.ReservedStrain = 0;
+            combat.QueuedReserveVent = null;
+            if (combat.QueuedFrontOrders is not null)
+            {
+                for (int s = 0; s < combat.QueuedFrontOrders.Length; s++)
+                {
+                    if (combat.QueuedFrontOrders[s]?.ReservedStrainCost > 0)
+                    {
+                        combat.QueuedFrontOrders[s] = null;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Recomputes in-combat hero stats, MaxHP, EffectiveMaxHP (preserving Dragon scaling), and MaxAP
+    /// from <see cref="GameState.Party"/> (e.g., after mid-combat F1 <see cref="SetPartyLevel"/>).
+    /// </summary>
+    public static void SyncActiveCombatPartyStats(
+        GameState game,
+        BalanceDatabase db,
+        CombatState? combat,
+        bool restoreFullHpAp = true)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(db);
+
+        if (combat is null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < combat.Heroes.Count; i++)
+        {
+            CombatantState c = combat.Heroes[i];
+            HeroRuntimeState? runtime = game.Party.GetHero(c.DefinitionId);
+            if (runtime is null)
+            {
+                continue;
+            }
+
+            HeroCombatStatSnapshot snap = HeroStatCalculator.ComputeCombatSnapshot(
+                db, game, runtime, combat, combatant: c, includeFormation: false, includeRelayInheritance: false);
+
+            c.Level = runtime.Level;
+            c.MaxHp = snap.BaseStats.Hp + snap.EquipmentBonuses.Hp;
+            c.MaxAp = snap.EffectiveMaxAp;
+            c.Pwr = snap.BaseStats.Pwr + snap.EquipmentBonuses.Pwr;
+            c.Def = snap.BaseStats.Def + snap.EquipmentBonuses.Def;
+            c.Int = snap.BaseStats.Int + snap.EquipmentBonuses.Int;
+            c.Mdef = snap.BaseStats.Mdef + snap.EquipmentBonuses.Mdef;
+            c.Agl = snap.BaseStats.Agl + snap.EquipmentBonuses.Agl;
+            c.Lck = snap.BaseStats.Lck + snap.EquipmentBonuses.Lck;
+            c.EquipmentWeight = snap.EffectiveWeight;
+            c.BackRowCpRate = snap.EffectiveBackRowCpRate;
+
+            if (c.IsDragon && combat.Dragon.IsActive)
+            {
+                combat.Dragon.HumanSavedMaxHp = snap.HumanEffectiveMaxHp;
+                combat.Dragon.DragonMaxHp = snap.EffectiveMaxHp;
+                c.EffectiveMaxHp = snap.EffectiveMaxHp;
+                c.CurrentHp = restoreFullHpAp ? c.EffectiveMaxHp : Math.Clamp(c.CurrentHp, 0, c.EffectiveMaxHp);
+                combat.Dragon.DragonCurrentHp = c.CurrentHp;
+            }
+            else
+            {
+                c.EffectiveMaxHp = snap.HumanEffectiveMaxHp;
+                c.CurrentHp = restoreFullHpAp ? c.EffectiveMaxHp : Math.Clamp(c.CurrentHp, 0, c.EffectiveMaxHp);
+            }
+
+            c.CurrentAp = restoreFullHpAp ? c.MaxAp : Math.Clamp(c.CurrentAp, 0, c.MaxAp);
+        }
+
+        if (restoreFullHpAp && combat.Dragon.IsActive && !string.IsNullOrWhiteSpace(combat.Dragon.BondPartnerId))
+        {
+            combat.Dragon.BondPartnerSavedHpPct = 1.0;
+        }
+    }
+
+    /// <summary>
+    /// Synchronizes an active <see cref="CombatState"/> progression flags, difficulty, and any newly
+    /// recruited party heroes missing from <see cref="CombatState.Heroes"/> (preserving existing combat slots).
+    /// </summary>
+    public static int SyncActiveCombatPartyRosterAndProgression(
+        GameState game,
+        BalanceDatabase db,
+        CombatState? combat)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(db);
+
+        if (combat is null)
+        {
+            return 0;
+        }
+
+        combat.BoundProgression = game.Progression;
+        combat.AllowReserveLanes = game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes);
+        combat.AllowElementalCombos = game.Progression.HasFeature(CanonicalFeatureFlags.ElementalCombos);
+        combat.AllowKithResonance = game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance);
+        combat.DifficultyPreset = game.DifficultyPreset;
+
+        game.Party.EnsureSlotArraysNormalized();
+
+        if (combat.FrontIndices is null || combat.FrontIndices.Length != PartyState.SlotsPerRow)
+        {
+            int[] resized = [PartyState.EmptySlot, PartyState.EmptySlot, PartyState.EmptySlot];
+            if (combat.FrontIndices is not null)
+            {
+                for (int s = 0; s < Math.Min(PartyState.SlotsPerRow, combat.FrontIndices.Length); s++)
+                {
+                    resized[s] = combat.FrontIndices[s];
+                }
+            }
+
+            combat.FrontIndices = resized;
+        }
+
+        if (combat.BackIndices is null || combat.BackIndices.Length != PartyState.SlotsPerRow)
+        {
+            int[] resized = [PartyState.EmptySlot, PartyState.EmptySlot, PartyState.EmptySlot];
+            if (combat.BackIndices is not null)
+            {
+                for (int b = 0; b < Math.Min(PartyState.SlotsPerRow, combat.BackIndices.Length); b++)
+                {
+                    resized[b] = combat.BackIndices[b];
+                }
+            }
+
+            combat.BackIndices = resized;
+        }
+
+        var existingHeroIds = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < combat.Heroes.Count; i++)
+        {
+            existingHeroIds.Add(combat.Heroes[i].DefinitionId);
+        }
+
+        int added = 0;
+        for (int i = 0; i < game.Party.Heroes.Count; i++)
+        {
+            HeroRuntimeState heroRuntime = game.Party.Heroes[i];
+            if (existingHeroIds.Contains(heroRuntime.HeroId) ||
+                !db.Heroes.TryGetValue(heroRuntime.HeroId, out HeroDefinition? heroDef))
+            {
+                continue;
+            }
+
+            int assignedSlot = FindFirstOpenCombatSlot(combat);
+            if (assignedSlot == PartyState.EmptySlot)
+            {
+                break;
+            }
+
+            HeroCombatStatSnapshot snap = HeroStatCalculator.ComputeCombatSnapshot(
+                db, game, heroRuntime, combat, combatant: null, includeFormation: false, includeRelayInheritance: false);
+
+            var combatant = new CombatantState
+            {
+                Id = heroDef.Id,
+                DefinitionId = heroDef.Id,
+                DisplayName = heroDef.Name,
+                IsPlayer = true,
+                IsBoss = false,
+                SlotIndex = assignedSlot,
+                Level = heroRuntime.Level,
+                MaxHp = snap.BaseStats.Hp + snap.EquipmentBonuses.Hp,
+                EffectiveMaxHp = snap.HumanEffectiveMaxHp,
+                CurrentHp = Math.Clamp(heroRuntime.CurrentHp, 0, snap.HumanEffectiveMaxHp),
+                MaxAp = snap.EffectiveMaxAp,
+                CurrentAp = Math.Clamp(heroRuntime.CurrentAp, 0, snap.EffectiveMaxAp),
+                Pwr = snap.BaseStats.Pwr + snap.EquipmentBonuses.Pwr,
+                Def = snap.BaseStats.Def + snap.EquipmentBonuses.Def,
+                Int = snap.BaseStats.Int + snap.EquipmentBonuses.Int,
+                Mdef = snap.BaseStats.Mdef + snap.EquipmentBonuses.Mdef,
+                Agl = snap.BaseStats.Agl + snap.EquipmentBonuses.Agl,
+                Lck = snap.BaseStats.Lck + snap.EquipmentBonuses.Lck,
+                EquipmentWeight = snap.EffectiveWeight,
+                BaseCounterRate = heroDef.BaseCounterRate,
+                BackRowCpRate = snap.EffectiveBackRowCpRate,
+                ElementAffinities = HeroStatCalculator.BuildHumanElementAffinities(db, game, combat)
+            };
+
+            if (heroRuntime.HasDrained)
+            {
+                StatusEngine.ApplyStatus(combatant, StatusId.StatusDrained, duration: -1, sourceActorId: "delve_carryover");
+                if (string.Equals(heroDef.Id, HeroStatCalculator.KaelHeroId, StringComparison.Ordinal))
+                {
+                    combat.Dragon.IsDrained = true;
+                }
+            }
+
+            int heroListIdx = combat.Heroes.Count;
+            combat.Heroes.Add(combatant);
+            existingHeroIds.Add(heroRuntime.HeroId);
+
+            if (assignedSlot < PartyState.SlotsPerRow)
+            {
+                combat.FrontIndices[assignedSlot] = heroListIdx;
+            }
+            else
+            {
+                combat.BackIndices[assignedSlot - PartyState.SlotsPerRow] = heroListIdx;
+            }
+
+            added++;
+        }
+
+        return added;
+    }
+
+    private static int FindFirstOpenCombatSlot(CombatState combat)
+    {
+        for (int s = 0; s < PartyState.SlotsPerRow; s++)
+        {
+            int idx = combat.FrontIndices[s];
+            if (idx < 0 || idx >= combat.Heroes.Count)
+            {
+                return s;
+            }
+        }
+
+        for (int b = 0; b < PartyState.SlotsPerRow; b++)
+        {
+            int idx = combat.BackIndices[b];
+            if (idx < 0 || idx >= combat.Heroes.Count)
+            {
+                return b + PartyState.SlotsPerRow;
+            }
+        }
+
+        return PartyState.EmptySlot;
     }
 
     /// <summary>

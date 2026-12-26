@@ -1728,6 +1728,11 @@ public sealed class StoryProgressionAndPartySizeTests
             GameState gOk = GameState.CreateStoryCampaignStart(db);
             StoryProgressionEngine.AdvanceToStoryStage(gOk, db, 1);
             gOk.Progression.UnlockedFeatureFlags.Add(CanonicalFeatureFlags.KithResonance);
+            if (validKithId == "skill_codex_siphon_lure")
+            {
+                Assert.True(SkillCodexEngine.UnlockCodexSkill(gOk, db, validKithId).Success);
+                Assert.True(SkillCodexEngine.EquipSkill(gOk, db, "hero_torin", validKithId).Success);
+            }
             CombatState stOk = engine.StartBattle(gOk, "pack_valley_weak");
             foreach (CombatantState e in stOk.Enemies)
             {

@@ -890,8 +890,8 @@ public sealed class CombatEngine
         }
 
         Dictionary<string, string?> plannedEnemySkills = BuildEnemySkillPreviewMap(game, state);
-        IReadOnlyList<InitiativeRibbonEntry> ribbon = ComboResolver.BuildInitiativeRibbon(
-            state, Database, plannedEnemySkills, meal.AllStatsMult, previewPhase1Vent: false);
+        List<InitiativeRibbonEntry> ribbon = ComboResolver.BuildInitiativeRibbon(
+            state, Database, plannedEnemySkills, meal.AllStatsMult, previewPhase1Vent: false).ToList();
 
         var chain = new ComboChainContext();
 
@@ -906,6 +906,34 @@ public sealed class CombatEngine
             if (entry.IsPlayer)
             {
                 ExecuteFrontHeroTurn(game, state, entry, chain, meal, preset, tracker);
+
+                if (state.Outcome == CombatOutcome.Ongoing && i + 1 < ribbon.Count)
+                {
+                    bool priorityChanged = false;
+                    for (int j = i + 1; j < ribbon.Count; j++)
+                    {
+                        InitiativeRibbonEntry nextEntry = ribbon[j];
+                        if (!nextEntry.IsPlayer)
+                        {
+                            continue;
+                        }
+
+                        CombatantState? nextHero = FormationRules.GetHeroAtSlot(state, nextEntry.SlotOrEnemyIndex);
+                        if (nextHero is not null && nextHero.RoundPriorityBonus != nextEntry.RoundPriorityBonus)
+                        {
+                            ribbon[j] = nextEntry with { RoundPriorityBonus = nextHero.RoundPriorityBonus };
+                            priorityChanged = true;
+                        }
+                    }
+
+                    if (priorityChanged)
+                    {
+                        ribbon.Sort(
+                            i + 1,
+                            ribbon.Count - (i + 1),
+                            Comparer<InitiativeRibbonEntry>.Create(ComboResolver.CompareInitiativeEntries));
+                    }
+                }
             }
             else
             {
@@ -1249,7 +1277,7 @@ public sealed class CombatEngine
             DragonTurnStartResult turnStart = StrainEngine.ApplyDragonTurnStart(Database, game, state, Rng);
             if (turnStart.TriggeredOverburn)
             {
-                HandlePostOverburnChecks(state);
+                HandlePostOverburnChecks(game, state);
                 chain.Reset();
                 return;
             }
@@ -1335,7 +1363,7 @@ public sealed class CombatEngine
 
                 if (transformRes.OverburnResult?.Triggered == true)
                 {
-                    HandlePostOverburnChecks(state);
+                    HandlePostOverburnChecks(game, state);
                 }
 
                 chain.Reset();
@@ -1627,7 +1655,7 @@ public sealed class CombatEngine
             StrainChangeResult strainGain = StrainEngine.AddStrain(Database, game, state, baseSkill.StrainGain, gainSource, Rng);
             if (strainGain.TriggeredOverburn)
             {
-                HandlePostOverburnChecks(state);
+                HandlePostOverburnChecks(game, state);
             }
         }
 
@@ -2460,7 +2488,12 @@ public sealed class CombatEngine
             // §5.1 Edge Case 3: Dragon KO while Strain < 100 reverts cleanly & un-merges Bond partner without Overburn
             if (target.IsDragon && !target.IsAlive)
             {
-                AspectLoomEngine.HandleDragonKo(Database, game, state, Rng);
+                DragonKoResult koRes = AspectLoomEngine.HandleDragonKo(Database, game, state, Rng);
+                if (koRes.TriggeredOverburn && state.Outcome == CombatOutcome.Ongoing)
+                {
+                    HandlePostOverburnChecks(game, state);
+                }
+
                 if (state.Outcome != CombatOutcome.Ongoing)
                 {
                     break;
@@ -2891,7 +2924,12 @@ public sealed class CombatEngine
 
             if (front.IsDragon && !front.IsAlive)
             {
-                AspectLoomEngine.HandleDragonKo(Database, game, state, Rng);
+                DragonKoResult koRes = AspectLoomEngine.HandleDragonKo(Database, game, state, Rng);
+                if (koRes.TriggeredOverburn && state.Outcome == CombatOutcome.Ongoing)
+                {
+                    HandlePostOverburnChecks(game, state);
+                }
+
                 if (state.Outcome != CombatOutcome.Ongoing)
                 {
                     break;
@@ -3364,7 +3402,7 @@ public sealed class CombatEngine
     // HELPER UTILITIES
     // =========================================================================
 
-    private void HandlePostOverburnChecks(CombatState state)
+    private void HandlePostOverburnChecks(GameState game, CombatState state)
     {
         // Note: IronboundCollapse already sets Outcome & Phase in StrainEngine.
         if (state.Outcome != CombatOutcome.Ongoing)
@@ -3372,18 +3410,17 @@ public sealed class CombatEngine
             return;
         }
 
-        // Check Boss Phase Pips for any enemies damaged by Overburn Shockwave.
+        // Check Boss Phase Pips for any enemies damaged by Overburn Shockwave (including Phase-2 summons & logs).
         DifficultyPresetDefinition preset = Database.GetDifficultyPreset(state.DifficultyPreset);
-        for (int i = 0; i < state.Enemies.Count; i++)
+        int initialCount = state.Enemies.Count;
+        for (int i = 0; i < initialCount; i++)
         {
             CombatantState foe = state.Enemies[i];
-            if (foe.IsAlive && Database.Enemies.TryGetValue(foe.DefinitionId, out EnemyDefinition? edef))
+            if (foe.IsAlive)
             {
-                EnemyAi.EvaluateBossPhaseTransition(foe, edef);
+                CheckBossPhaseTransition(state, foe, preset, game);
             }
         }
-
-        _ = preset;
     }
 
     private void CheckBossPhaseTransition(
@@ -3556,21 +3593,40 @@ public sealed class CombatEngine
             state.Dragon.ActiveDragonSkillIds is not null &&
             state.Dragon.ActiveDragonSkillIds.Contains(baseSkill.Id, StringComparer.Ordinal);
 
+        bool isOnCooldown = baseSkill is not null &&
+            actor.SkillCooldowns.TryGetValue(baseSkill.Id, out int cooldownTurns) &&
+            cooldownTurns > 0;
+
+        bool isValidKithOrder = baseSkill is not null &&
+            !actor.IsDragon &&
+            IsValidKithArtSkill(baseSkill) &&
+            KithResonanceEngine.ValidateKithArtOrder(
+                Database, state, actor.DefinitionId, baseSkill.Id, game, checkStrainAvailability: false).IsValid;
+
+        bool actorOwnsHumanCombatSkill = baseSkill is not null &&
+            !actor.IsDragon &&
+            baseSkill.Category is not (SkillCategory.Dragon or SkillCategory.Hybrid or SkillCategory.KithArt) &&
+            SkillCodexEngine.GetHeroAvailableCombatSkills(game, Database, actor.DefinitionId)
+                .Contains(baseSkill.Id, StringComparer.Ordinal);
+
         bool fallbackToAttack = order.ActionType switch
         {
             CombatActionType.Attack => false,
             CombatActionType.KithArt =>
+                isOnCooldown ||
                 !game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance) ||
-                actor.IsDragon ||
-                baseSkill is null ||
-                !IsValidKithArtSkill(baseSkill),
+                !isValidKithOrder,
             CombatActionType.Skill =>
+                isOnCooldown ||
                 !game.Progression.HasFeature(CanonicalFeatureFlags.HeroSkills) ||
                 !isCastableSkillCategory ||
                 (baseSkill!.Category is SkillCategory.Dragon or SkillCategory.Hybrid && !isValidDragonOrder) ||
-                ((baseSkill.Category == SkillCategory.KithArt || baseSkill.StrainCost > 0) &&
-                    !game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance)) ||
-                (actor.IsDragon && !isValidDragonOrder),
+                (baseSkill.Category == SkillCategory.KithArt && !isValidKithOrder) ||
+                (baseSkill.StrainCost > 0 && !game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance)) ||
+                (actor.IsDragon && !isValidDragonOrder) ||
+                (!actor.IsDragon &&
+                 baseSkill.Category is not (SkillCategory.Dragon or SkillCategory.Hybrid or SkillCategory.KithArt) &&
+                 !actorOwnsHumanCombatSkill),
             _ => true
         };
 

@@ -1062,6 +1062,8 @@ public partial class DialogueBondOverlayController : OverlayBase
         _dialogueBodyLabel.Text = choice.Prompt ?? choice.Description ?? string.Empty;
 
         string? priorOpt = state.WorldSlice.MoralChoicesByNode.TryGetValue(choice.Id, out string? existing) ? existing : null;
+        bool bondClaimed = state.WorldSlice.ClaimedMoralChoiceBondNodeIds.Contains(choice.Id);
+        bool rewardClaimed = state.WorldSlice.ClaimedMoralChoiceRewardsByNode.TryGetValue(choice.Id, out string? claimedRewardId);
 
         var cardsRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         cardsRow.AddThemeConstantOverride("separation", 12);
@@ -1097,14 +1099,25 @@ public partial class DialogueBondOverlayController : OverlayBase
             v.AddChild(CreateSectionTitle(opt.Label, accent.Lightened(0.2f), 16));
             v.AddChild(CreateBadge(endingTitle, accent, 12));
             v.AddChild(CreateBodyLabel(opt.Description ?? string.Empty, UiThemeFactory.ParchmentLight, 13));
-            v.AddChild(CreateBodyLabel($"Affirming Companions (+5 Bond XP): {affirming}", UiThemeFactory.AntiqueGoldBright, 12));
-            v.AddChild(CreateBodyLabel($"Relic Reward: {rewardName}  |  Ending Flag: {opt.EndingFlag}", UiThemeFactory.HpGreen, 12));
+            string bondLine = bondClaimed
+                ? $"Affirming Companions: {affirming} (Bond XP already claimed this playthrough)"
+                : $"Affirming Companions (+5 Bond XP): {affirming}";
+            string relicLine = rewardClaimed && !string.IsNullOrWhiteSpace(claimedRewardId)
+                ? $"Relic Reward: {rewardName} (Already claimed {ResolveItemName(db, claimedRewardId)} this playthrough)  |  Ending Flag: {opt.EndingFlag}"
+                : $"Relic Reward: {rewardName}  |  Ending Flag: {opt.EndingFlag}";
+            v.AddChild(CreateBodyLabel(bondLine, UiThemeFactory.AntiqueGoldBright, 12));
+            v.AddChild(CreateBodyLabel(relicLine, UiThemeFactory.HpGreen, 12));
 
             string capturedChoiceId = choice.Id;
             string capturedOptionId = opt.Id;
+            string buttonText = alreadyChosen
+                ? "✓ Chosen — View Reaction & Ending"
+                : priorOpt is not null
+                    ? $"Switch Ending Path: {opt.Label} (Ending Flag Only)"
+                    : $"Choose: {opt.Label}";
             var chooseBtn = new Button
             {
-                Text = alreadyChosen ? $"✓ Chosen — View Reaction & Ending" : $"Choose: {opt.Label}",
+                Text = buttonText,
                 CustomMinimumSize = new Vector2(0, 40)
             };
             chooseBtn.Pressed += () => SelectMoralOption(session, capturedChoiceId, capturedOptionId);
@@ -1112,7 +1125,9 @@ public partial class DialogueBondOverlayController : OverlayBase
             firstOptBtn ??= chooseBtn;
         }
 
-        _progressHintLabel.Text = "Both options clearly telegraph their Ending Path, companion affirmations, and relic reward.";
+        _progressHintLabel.Text = priorOpt is not null
+            ? "Decision recorded for this playthrough. Relic & Bond XP are granted once per playthrough (reset via F1 or NG+)."
+            : "Both options clearly telegraph their Ending Path, companion affirmations, and relic reward.";
         if (firstOptBtn is not null)
         {
             RequestInitialFocus(firstOptBtn);

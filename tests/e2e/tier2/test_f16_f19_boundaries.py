@@ -26,6 +26,7 @@ from tests.e2e.registry import feature
 def _valid_probe(case: E2ETestCase, scenario: str, *, is_combat: bool) -> dict[str, Any]:
     res = case.probes.run_godot_probe(scenario)
     case.assertEqual(res.command.returncode, 0, f"--e2e-probe={scenario} failed:\n{res.command.combined_output}")
+    assert_no_godot_runtime_leaks(res.command.combined_output, scenario)
     assert_probe_schema_and_pass(res.payload, scenario, is_combat=is_combat)
     assert res.payload is not None
     return res.payload
@@ -264,9 +265,10 @@ class Tier2F19HeadlessHarnessBoundariesTests(E2ETestCase):
     )
     def test_t2_f19_unknown_e2e_probe_scenario_exits_nonzero_without_crash(self) -> None:
         res = self.probes.run_godot_e2e_probe_invalid("unknown_scenario_xyz")
-        self.assertGreater(res.command.returncode, 0, f"Expected positive non-zero rc, got {res.command.returncode}")
-        if res.payload is not None:
-            self.assertFalse(res.payload.get("passed", False), f"Unknown scenario reported passed=True: {res.payload}")
+        self.assertEqual(res.command.returncode, 2, f"Expected rc==2, got {res.command.returncode}:\n{res.command.combined_output}")
+        self.assertIn("[HEADLESS CLI ERROR]", res.command.combined_output)
+        self.assertFalse(res.output_path.exists(), f"Invalid --e2e-probe wrote unexpected file: {res.output_path}")
+        assert_no_godot_runtime_leaks(res.command.combined_output, "invalid_probe:unknown_scenario_xyz")
 
     @feature(
         "F19",
@@ -276,9 +278,10 @@ class Tier2F19HeadlessHarnessBoundariesTests(E2ETestCase):
     )
     def test_t2_f19_empty_e2e_probe_scenario_exits_nonzero_without_crash(self) -> None:
         res = self.probes.run_godot_e2e_probe_invalid("")
-        self.assertGreater(res.command.returncode, 0, f"Expected positive non-zero rc for empty scenario, got {res.command.returncode}")
-        if res.payload is not None:
-            self.assertFalse(res.payload.get("passed", False), res.payload)
+        self.assertEqual(res.command.returncode, 2, f"Expected rc==2 for empty scenario, got {res.command.returncode}:\n{res.command.combined_output}")
+        self.assertIn("[HEADLESS CLI ERROR]", res.command.combined_output)
+        self.assertFalse(res.output_path.exists(), f"Empty --e2e-probe wrote unexpected file: {res.output_path}")
+        assert_no_godot_runtime_leaks(res.command.combined_output, "invalid_probe:empty")
 
     @feature(
         "F19",
@@ -288,7 +291,9 @@ class Tier2F19HeadlessHarnessBoundariesTests(E2ETestCase):
     )
     def test_t2_f19_unknown_smoke_test_suite_exits_nonzero_without_crash(self) -> None:
         res = self.probes.run_godot_smoke_invalid("nonexistent_suite_xyz")
-        self.assertGreater(res.returncode, 0, f"Expected positive non-zero rc for unknown smoke suite, got {res.returncode}")
+        self.assertEqual(res.returncode, 2, f"Expected rc==2 for unknown smoke suite, got {res.returncode}:\n{res.combined_output}")
+        self.assertIn("[HEADLESS CLI ERROR]", res.combined_output)
+        assert_no_godot_runtime_leaks(res.combined_output, "invalid_smoke:nonexistent_suite_xyz")
 
     @feature(
         "F19",

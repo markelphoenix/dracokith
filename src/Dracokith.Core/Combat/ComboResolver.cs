@@ -412,7 +412,90 @@ public static class ComboResolver
         }
 
         entries.Sort(CompareInitiativeEntries);
+
+        if (previewPhase1Vent)
+        {
+            SimulateMidRoundPriorityBonuses(state, db, entries);
+        }
+
         return entries;
+    }
+
+    private static void SimulateMidRoundPriorityBonuses(
+        CombatState state,
+        BalanceDatabase db,
+        List<InitiativeRibbonEntry> entries)
+    {
+        for (int i = 0; i < entries.Count; i++)
+        {
+            InitiativeRibbonEntry entry = entries[i];
+            if (!entry.IsPlayer ||
+                entry.Order is not { ActionType: CombatActionType.Skill or CombatActionType.KithArt, SkillId: not null } order ||
+                !db.Skills.TryGetValue(order.SkillId, out SkillDefinition? skill) ||
+                skill.RoundPriorityBonus == 0)
+            {
+                continue;
+            }
+
+            if (skill.DamageType is DamageCategory.Physical or DamageCategory.Magic or DamageCategory.Breath)
+            {
+                continue;
+            }
+
+            CombatantState? caster = FormationRules.GetHeroAtSlot(state, entry.SlotOrEnemyIndex);
+            if (caster is null || !caster.IsAlive || caster.IsMerged)
+            {
+                continue;
+            }
+
+            if (caster.CurrentAp < skill.ApCost ||
+                (caster.SkillCooldowns.TryGetValue(skill.Id, out int cd) && cd > 0))
+            {
+                continue;
+            }
+
+            if (caster.IsDragon &&
+                (state.Dragon?.IsActive != true ||
+                 state.Dragon.ActiveDragonSkillIds is null ||
+                 !state.Dragon.ActiveDragonSkillIds.Contains(skill.Id, StringComparer.Ordinal)))
+            {
+                continue;
+            }
+
+            bool affectsAllFront = skill.TargetScope is TargetScope.FrontAllies or TargetScope.AllAllies;
+            bool changed = false;
+            for (int j = i + 1; j < entries.Count; j++)
+            {
+                InitiativeRibbonEntry candidate = entries[j];
+                if (!candidate.IsPlayer)
+                {
+                    continue;
+                }
+
+                bool matchesTarget = affectsAllFront ||
+                    (skill.TargetScope == TargetScope.SingleAlly &&
+                     ((order.TargetIndex >= 0 && candidate.SlotOrEnemyIndex == order.TargetIndex) ||
+                      (!string.IsNullOrWhiteSpace(order.TargetId) &&
+                       string.Equals(candidate.ActorId, order.TargetId, StringComparison.Ordinal))));
+
+                if (matchesTarget)
+                {
+                    entries[j] = candidate with
+                    {
+                        RoundPriorityBonus = candidate.RoundPriorityBonus + skill.RoundPriorityBonus
+                    };
+                    changed = true;
+                }
+            }
+
+            if (changed && i + 1 < entries.Count)
+            {
+                entries.Sort(
+                    i + 1,
+                    entries.Count - (i + 1),
+                    Comparer<InitiativeRibbonEntry>.Create(CompareInitiativeEntries));
+            }
+        }
     }
 
     /// <summary>
@@ -1211,7 +1294,7 @@ public static class ComboResolver
             statusAglMult: statusMults.StatusAglMult);
     }
 
-    private static int CompareInitiativeEntries(InitiativeRibbonEntry a, InitiativeRibbonEntry b)
+    public static int CompareInitiativeEntries(InitiativeRibbonEntry a, InitiativeRibbonEntry b)
     {
         int scoreCmp = b.InitiativeScore.CompareTo(a.InitiativeScore);
         if (scoreCmp != 0)

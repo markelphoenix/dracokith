@@ -51,8 +51,34 @@ public sealed class MentorProgressState
         return counters;
     }
 
+    public void EnsureCollectionsNormalized()
+    {
+        UnlockedMentorIds = NormalizeStringSet(UnlockedMentorIds);
+        FeatCounters = NormalizeStringDictionary(FeatCounters);
+        CompletedFeatIds = NormalizeStringSet(CompletedFeatIds);
+        UnlockedMentorSkillIds = NormalizeStringSet(UnlockedMentorSkillIds);
+        UniqueFusionsTriggered = NormalizeStringSet(UniqueFusionsTriggered);
+        UniqueMealsCooked = NormalizeStringSet(UniqueMealsCooked);
+
+        var normalizedDeltas = new Dictionary<string, StatBlock>(StringComparer.Ordinal);
+        if (CumulativeMentorGrowthDeltas is not null)
+        {
+            foreach (KeyValuePair<string, StatBlock> kvp in CumulativeMentorGrowthDeltas)
+            {
+                if (!string.IsNullOrWhiteSpace(kvp.Key))
+                {
+                    normalizedDeltas[kvp.Key] = kvp.Value ?? StatBlock.Zero;
+                }
+            }
+        }
+
+        CumulativeMentorGrowthDeltas = normalizedDeltas;
+    }
+
     public void EnsureCanonicalMetrics()
     {
+        EnsureCollectionsNormalized();
+
         foreach (string metric in CanonicalFeatMetrics.AllList)
         {
             FeatCounters.TryAdd(metric, 0);
@@ -78,7 +104,60 @@ public sealed class MentorProgressState
     }
 
     public StatBlock GetCumulativeDelta(string heroId) =>
-        CumulativeMentorGrowthDeltas.TryGetValue(heroId, out StatBlock? delta) ? delta : StatBlock.Zero;
+        CumulativeMentorGrowthDeltas.TryGetValue(heroId, out StatBlock? delta) && delta is not null
+            ? delta
+            : StatBlock.Zero;
+
+    internal static HashSet<string> NormalizeStringSet(HashSet<string>? source)
+    {
+        var normalized = new HashSet<string>(StringComparer.Ordinal);
+        if (source is not null)
+        {
+            foreach (string item in source)
+            {
+                if (!string.IsNullOrWhiteSpace(item))
+                {
+                    normalized.Add(item);
+                }
+            }
+        }
+
+        return normalized;
+    }
+
+    internal static Dictionary<string, T> NormalizeStringDictionary<T>(Dictionary<string, T>? source)
+    {
+        var normalized = new Dictionary<string, T>(StringComparer.Ordinal);
+        if (source is not null)
+        {
+            foreach (KeyValuePair<string, T> kvp in source)
+            {
+                if (!string.IsNullOrWhiteSpace(kvp.Key))
+                {
+                    normalized[kvp.Key] = kvp.Value;
+                }
+            }
+        }
+
+        return normalized;
+    }
+
+    internal static Dictionary<string, string> NormalizeNonNullStringDictionary(Dictionary<string, string>? source)
+    {
+        var normalized = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (source is not null)
+        {
+            foreach (KeyValuePair<string, string> kvp in source)
+            {
+                if (!string.IsNullOrWhiteSpace(kvp.Key) && kvp.Value is not null)
+                {
+                    normalized[kvp.Key] = kvp.Value;
+                }
+            }
+        }
+
+        return normalized;
+    }
 }
 
 /// <summary>
@@ -106,6 +185,16 @@ public sealed class BondState
 
     [JsonPropertyName("battle_bond_xp_earned_this_fight")]
     public Dictionary<string, int> BattleBondXpEarnedThisFight { get; set; } = new(StringComparer.Ordinal);
+
+    public void EnsureCollectionsNormalized()
+    {
+        AffinityScores = MentorProgressState.NormalizeStringDictionary(AffinityScores);
+        BondRanks = MentorProgressState.NormalizeStringDictionary(BondRanks);
+        SeenVignetteIds = MentorProgressState.NormalizeStringSet(SeenVignetteIds);
+        RomanceMilestoneFlags = MentorProgressState.NormalizeStringSet(RomanceMilestoneFlags);
+        BroBondMilestoneFlags = MentorProgressState.NormalizeStringSet(BroBondMilestoneFlags);
+        BattleBondXpEarnedThisFight = MentorProgressState.NormalizeStringDictionary(BattleBondXpEarnedThisFight);
+    }
 
     public int GetAffinityScore(string heroId) =>
         AffinityScores.TryGetValue(heroId, out int score) ? score : 0;
@@ -153,6 +242,20 @@ public sealed class FishingState
 
     [JsonPropertyName("total_catches")]
     public int TotalCatches { get; set; }
+
+    public void EnsureCollectionsNormalized()
+    {
+        EquippedRodId ??= "rod_willow_caster";
+        EquippedLureId ??= "lure_topwater_popper";
+        UnlockedRodIds = UnlockedRodIds is null
+            ? new HashSet<string>(StringComparer.Ordinal) { "rod_willow_caster" }
+            : MentorProgressState.NormalizeStringSet(UnlockedRodIds);
+        CaughtSpeciesIds = MentorProgressState.NormalizeStringSet(CaughtSpeciesIds);
+        SpeciesCatchCounts = MentorProgressState.NormalizeStringDictionary(SpeciesCatchCounts);
+        ClaimedStampMilestones = ClaimedStampMilestones is null
+            ? []
+            : new HashSet<int>(ClaimedStampMilestones);
+    }
 }
 
 /// <summary>
@@ -187,6 +290,16 @@ public sealed class HavenState
     [JsonPropertyName("practice_golem_mode")]
     public string PracticeGolemMode { get; set; } = "neutral";
 
+    public void EnsureCollectionsNormalized()
+    {
+        PlotLevels = MentorProgressState.NormalizeStringDictionary(PlotLevels);
+        PlotUpgradeTicksRemaining = MentorProgressState.NormalizeStringDictionary(PlotUpgradeTicksRemaining);
+        PlotUpgradeInProgress = MentorProgressState.NormalizeStringDictionary(PlotUpgradeInProgress);
+        ResidentAssignments = MentorProgressState.NormalizeNonNullStringDictionary(ResidentAssignments);
+        ClearedArenaChallengeIds = MentorProgressState.NormalizeStringSet(ClearedArenaChallengeIds);
+        PracticeGolemMode ??= "neutral";
+    }
+
     public int GetPlotLevel(string plotId) =>
         PlotLevels.TryGetValue(plotId, out int level) ? level : 1;
 }
@@ -217,6 +330,12 @@ public sealed class WorldSliceState
     [JsonPropertyName("moral_choices_by_node")]
     public Dictionary<string, string> MoralChoicesByNode { get; set; } = new(StringComparer.Ordinal);
 
+    [JsonPropertyName("claimed_moral_choice_bond_node_ids")]
+    public HashSet<string> ClaimedMoralChoiceBondNodeIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("claimed_moral_choice_rewards_by_node")]
+    public Dictionary<string, string> ClaimedMoralChoiceRewardsByNode { get; set; } = new(StringComparer.Ordinal);
+
     [JsonPropertyName("ending_flags")]
     public HashSet<string> EndingFlags { get; set; } = new(StringComparer.Ordinal);
 
@@ -237,6 +356,23 @@ public sealed class WorldSliceState
 
     [JsonPropertyName("triggered_banter_ids")]
     public HashSet<string> TriggeredBanterIds { get; set; } = new(StringComparer.Ordinal);
+
+    public void EnsureCollectionsNormalized()
+    {
+        ClearedObstacleIds = MentorProgressState.NormalizeStringSet(ClearedObstacleIds);
+        DefeatedPackIds = MentorProgressState.NormalizeStringSet(DefeatedPackIds);
+        RespawnPackIds = MentorProgressState.NormalizeStringSet(RespawnPackIds);
+        LootedShrineIds = MentorProgressState.NormalizeStringSet(LootedShrineIds);
+        LootedForageNodeIds = MentorProgressState.NormalizeStringSet(LootedForageNodeIds);
+        MoralChoicesByNode = MentorProgressState.NormalizeNonNullStringDictionary(MoralChoicesByNode);
+        ClaimedMoralChoiceBondNodeIds = MentorProgressState.NormalizeStringSet(ClaimedMoralChoiceBondNodeIds);
+        ClaimedMoralChoiceRewardsByNode = MentorProgressState.NormalizeNonNullStringDictionary(ClaimedMoralChoiceRewardsByNode);
+        EndingFlags = MentorProgressState.NormalizeStringSet(EndingFlags);
+        VisitedZoneIds = VisitedZoneIds is null
+            ? new HashSet<string>(StringComparer.Ordinal) { "zone_pastoral_valley" }
+            : MentorProgressState.NormalizeStringSet(VisitedZoneIds);
+        TriggeredBanterIds = MentorProgressState.NormalizeStringSet(TriggeredBanterIds);
+    }
 }
 
 /// <summary>

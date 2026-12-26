@@ -273,6 +273,6 @@ class Tier2F03GitHygieneBoundariesTests(E2ETestCase):
         bad = [
             ln
             for ln in res.stdout.splitlines()
-            if ln.startswith(".agents/") or "/bin/" in ln or "/obj/" in ln
+            if ln.startswith(".agents/") or re.search(r"(?:^|/)(?:bin|obj)/", ln)
         ]
         self.assertEqual(bad, [], f"Forbidden tracked artifacts in git index: {bad}")

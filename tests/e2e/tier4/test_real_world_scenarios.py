@@ -33,6 +33,7 @@ from tests.e2e.registry import scenario
 def _must_pass_probe(case: E2ETestCase, name: str, *, is_combat: bool) -> dict[str, Any]:
     res = case.probes.run_godot_probe(name)
     case.assertEqual(res.command.returncode, 0, f"--e2e-probe={name} failed:\n{res.command.combined_output}")
+    assert_no_godot_runtime_leaks(res.command.combined_output, name)
     assert_probe_schema_and_pass(res.payload, name, is_combat=is_combat)
     assert res.payload is not None
     return res.payload
@@ -114,19 +115,20 @@ class Tier4RealWorldScenarioTests(E2ETestCase):
     )
     def test_t4_s04_progressive_ui_reveal_curve_from_solo_to_full_ensemble(self) -> None:
         expected_matrix = (
-            ("combat_stage0_solo", 0, 1, False, False, False),
-            ("combat_stage1_duo", 1, 2, False, False, False),
-            ("combat_stage2_trio_loom", 2, 3, True, True, False),
-            ("combat_stage3_reserve", 3, 4, True, True, True),
-            ("combat_full_6_sandbox", 5, 6, True, True, True),
+            ("combat_stage0_solo", 0, 1, False, False, False, False),
+            ("combat_stage1_duo", 1, 2, False, False, False, False),
+            ("combat_stage2_trio_loom", 2, 3, True, True, False, False),
+            ("combat_stage3_reserve", 3, 4, True, True, True, True),
+            ("combat_full_6_sandbox", 5, 6, True, True, True, False),
         )
-        for scen, st, cnt, exp_dragon, exp_strain, exp_back in expected_matrix:
+        for scen, st, cnt, exp_dragon, exp_strain, exp_back, exp_vent in expected_matrix:
             p = _must_pass_probe(self, scen, is_combat=True)
             assert_combat_hud_budgets(p)
             assert_stage_progressive_disclosure(p, expected_stage=st, expected_party_count=cnt)
             self.assertEqual(p["dragon_cmd_visible"], exp_dragon, scen)
             self.assertEqual(p["strain_pill_visible"], exp_strain, scen)
             self.assertEqual(p["back_row_visible"], exp_back, scen)
+            self.assertEqual(p["reserve_vent_pill_visible"], exp_vent, scen)
 
     @scenario(
         ("F04", "F08", "F12", "F13", "F15"),
@@ -149,6 +151,7 @@ class Tier4RealWorldScenarioTests(E2ETestCase):
         self.assertFalse(sc["overburn_normal"]["is_ironbound_collapse"])
         self.assertEqual(sc["overburn_normal"]["resulting_delve_strain"], 30)
         self.assertTrue(sc["overburn_ironbound"]["is_ironbound_collapse"])
+        self.assertEqual(sc["overburn_ironbound"]["outcome"], "IronboundCollapse")
         _must_pass_probe(self, "combat_stage2_trio_loom", is_combat=True)
         _must_pass_probe(self, "combat_stage3_reserve", is_combat=True)
 
@@ -288,9 +291,15 @@ class Tier4RealWorldScenarioTests(E2ETestCase):
     )
     def test_t4_s11_graceful_error_recovery_and_cli_resilience_journey(self) -> None:
         bad_probe = self.probes.run_godot_e2e_probe_invalid("unknown_scenario_xyz")
-        self.assertGreater(bad_probe.command.returncode, 0)
+        self.assertEqual(bad_probe.command.returncode, 2, bad_probe.command.combined_output)
+        self.assertIn("[HEADLESS CLI ERROR]", bad_probe.command.combined_output)
+        self.assertFalse(bad_probe.output_path.exists(), f"Unexpected file written: {bad_probe.output_path}")
+        assert_no_godot_runtime_leaks(bad_probe.command.combined_output, "s11:unknown_scenario_xyz")
+
         bad_smoke = self.probes.run_godot_smoke_invalid("nonexistent_suite_xyz")
-        self.assertGreater(bad_smoke.returncode, 0)
+        self.assertEqual(bad_smoke.returncode, 2, bad_smoke.combined_output)
+        self.assertIn("[HEADLESS CLI ERROR]", bad_smoke.combined_output)
+        assert_no_godot_runtime_leaks(bad_smoke.combined_output, "s11:nonexistent_suite_xyz")
 
         self.assertFalse(self.require_core_section("slot_swaps_and_normalization")["oob_99_can_swap"])
         self.assertFalse(self.require_core_section("mechanic_and_zone_guardrails")["stage1"]["scan_neg_success"])
@@ -317,9 +326,11 @@ class Tier4RealWorldScenarioTests(E2ETestCase):
         self.assertGreater(test_res.total, 38)
         self.assertEqual(test_res.failed, 0)
         self.assertEqual(test_res.skipped, 0)
+        self.assertEqual(test_res.passed, test_res.total)
 
         smoke_res = self.probes.run_godot_smoke("all")
         self.assertEqual(smoke_res.returncode, 0, smoke_res.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'all'", smoke_res.combined_output)
         assert_no_godot_runtime_leaks(smoke_res.combined_output, "--smoke-test")
 
         assert_gitignore_protects_agents(self.probes.read_text(".gitignore"))

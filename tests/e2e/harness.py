@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
 import json
 import os
 import pathlib
@@ -66,7 +67,11 @@ class CoreProbeResult:
 
 
 def _safe_key(raw: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("_") or "empty"
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", raw) and raw != "empty":
+        return raw
+    sanitized = re.sub(r"[^A-Za-z0-9_-]+", "_", raw).strip("_") or "empty"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+    return f"{sanitized}_{digest}"
 
 
 class ProbeCache:
@@ -285,11 +290,13 @@ class ProbeCache:
                 if current_section == "input":
                     phys = {int(m) for m in re.findall(r'"physical_keycode":\s*(\d+)', full_val) if int(m) > 0}
                     kcodes = {int(m) for m in re.findall(r'(?<!physical_)"keycode":\s*(\d+)', full_val) if int(m) > 0}
+                    klabels = {int(m) for m in re.findall(r'"key_label":\s*(\d+)', full_val) if int(m) > 0}
                     joy_btns = {int(m) for m in re.findall(r'"button_index":\s*(\d+)', full_val)}
                     input_actions[key] = {
                         "physical_keycodes": phys,
                         "logical_keycodes": kcodes,
-                        "keycodes": phys | kcodes,
+                        "key_labels": klabels,
+                        "keycodes": phys | kcodes | klabels,
                         "joy_buttons": joy_btns,
                         "raw": full_val,
                     }
@@ -333,8 +340,11 @@ class ProbeCache:
         """Build Dracokith.sln with -warnaserror once (or verify prebuilt assemblies if --skip-build)."""
         if self.skip_build:
             core_dll = self.repo_root / "src" / "Dracokith.Core" / "bin" / "Debug" / "net10.0" / "Dracokith.Core.dll"
+            tests_dll = (
+                self.repo_root / "tests" / "Dracokith.Core.Tests" / "bin" / "Debug" / "net10.0" / "Dracokith.Core.Tests.dll"
+            )
             godot_dll = self.repo_root / "godot" / ".godot" / "mono" / "temp" / "bin" / "Debug" / "Dracokith.dll"
-            missing = [str(p.relative_to(self.repo_root)) for p in (core_dll, godot_dll) if not p.is_file()]
+            missing = [str(p.relative_to(self.repo_root)) for p in (core_dll, tests_dll, godot_dll) if not p.is_file()]
             if missing:
                 return CommandResult(
                     key="dotnet_build_skip_verify",
@@ -602,6 +612,31 @@ class ProbeCache:
     def run_godot_e2e_probe_invalid(self, scenario: str, *, timeout: int = 30) -> GodotProbeResult:
         """Run a negative invalid --e2e-probe=<scenario> probe with a bounded 30s hang-protection timeout."""
         return self.run_godot_probe(scenario, timeout=timeout)
+
+    def run_godot_cli_raw(
+        self,
+        key: str,
+        user_args: Sequence[str],
+        *,
+        timeout: int = 30,
+    ) -> CommandResult:
+        """Run headless godot4 with arbitrary user args after '--' using isolated XDG_DATA_HOME."""
+        build_res = self.ensure_build()
+        if build_res.returncode != 0:
+            raise AssertionError(
+                f"dotnet build failed before godot CLI raw '{key}' (rc={build_res.returncode}):\n"
+                f"{build_res.combined_output}"
+            )
+
+        cache_key = f"godot_cli_raw_{_safe_key(key)}"
+        env = self.build_isolated_xdg_env(cache_key)
+        return self.run_cached_command(
+            cache_key,
+            (self.godot_bin, "--headless", "--path", "godot", "--", *user_args),
+            cwd=self.repo_root,
+            env=env,
+            timeout=timeout,
+        )
 
 
 # ---------------------------------------------------------------------------

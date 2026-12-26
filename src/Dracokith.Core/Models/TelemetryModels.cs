@@ -68,6 +68,16 @@ public sealed class TelemetryLog
     public List<TelemetryEvent> Entries { get; set; } = [];
 
     /// <summary>
+    /// Coalesces a null <see cref="Entries"/> list after JSON deserialization and prunes null records.
+    /// </summary>
+    public void EnsureCollectionsNormalized()
+    {
+        Entries = Entries is null
+            ? []
+            : Entries.Where(e => e is not null).ToList();
+    }
+
+    /// <summary>
     /// Appends an event, assigning a monotonically increasing sequence ID and evicting
     /// the oldest entries when exceeding <see cref="MaxCapacity"/>.
     /// </summary>

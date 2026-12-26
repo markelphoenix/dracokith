@@ -38,6 +38,7 @@ from tests.e2e.registry import combination
 def _live_probe(case: E2ETestCase, scenario: str, *, is_combat: bool) -> dict[str, Any]:
     res = case.probes.run_godot_probe(scenario)
     case.assertEqual(res.command.returncode, 0, f"--e2e-probe={scenario} failed:\n{res.command.combined_output}")
+    assert_no_godot_runtime_leaks(res.command.combined_output, scenario)
     assert_probe_schema_and_pass(res.payload, scenario, is_combat=is_combat)
     assert res.payload is not None
     return res.payload
@@ -126,10 +127,21 @@ class Tier3CrossFeatureCombinationTests(E2ETestCase):
         self.assertEqual(b.returncode, 0, b.combined_output)
         t = self.probes.run_dotnet_test()
         self.assertEqual(t.command.returncode, 0, t.command.combined_output)
+        self.assertGreater(t.total, 38)
         self.assertEqual(t.failed, 0)
+        self.assertEqual(t.skipped, 0)
+        self.assertEqual(t.passed, t.total)
         st = self.probes.run_git("status", "--porcelain")
         self.assertEqual(st.returncode, 0)
-        leaked = [ln for ln in st.stdout.splitlines() if any(tok in ln for tok in (".agents", "/bin/", "/obj/", ".trx"))]
+        leaked = []
+        for ln in st.stdout.splitlines():
+            path_part = ln[3:].strip().strip('"')
+            if (
+                ".agents" in path_part
+                or re.search(r"(?:^|/)(?:bin|obj)/", path_part)
+                or path_part.endswith(".trx")
+            ):
+                leaked.append(ln)
         self.assertEqual(leaked, [], f"Build/test polluted git status: {leaked}")
 
     @combination(
@@ -147,6 +159,11 @@ class Tier3CrossFeatureCombinationTests(E2ETestCase):
             back = st["back_indices"]
             self.assertEqual(len(front), 3)
             self.assertEqual(len(back), 3)
+            self.assertTrue(any(x != -1 for x in front), f"Stage {idx} emptied Front Row: {front}")
+            if idx <= 2:
+                self.assertEqual(back, [-1, -1, -1], f"Stage {idx} must keep Back Row vacant: {back}")
+            if idx >= 2:
+                self.assertEqual(front, [0, 1, 2], f"Stage {idx} must fill Front Row [0, 1, 2]: {front}")
             occupied = [x for x in front + back if x != -1]
             self.assertEqual(len(occupied), party_count)
             self.assertEqual(sorted(occupied), list(range(party_count)))
@@ -282,6 +299,8 @@ class Tier3CrossFeatureCombinationTests(E2ETestCase):
         self.assertEqual(s0["party_count"], 1)
         self.assertEqual(sb["party_count"], 6)
         self.assertEqual(f1["party_count"], 6)
+        self.assertLess(set(s0["unlocked_features"]), set(sb["unlocked_features"]))
+        self.assertLess(set(s0["unlocked_zones"]), set(sb["unlocked_zones"]))
         self.assertEqual(set(sb["unlocked_zones"]), set(f1["unlocked_zones"]))
         self.assertTrue(CANONICAL_FEATURE_FLAG_VALUES.issubset(f1["unlocked_features"]))
 
@@ -293,9 +312,9 @@ class Tier3CrossFeatureCombinationTests(E2ETestCase):
     def test_t3_c15_f07_f17_data_story_beats_match_live_godot_campaign_arc_completed_beats(self) -> None:
         ws = self.probes.read_data_table("world_slice.json")
         self.assertIn("story_beats", ws, "data/world_slice.json missing required 'story_beats' array")
-        json_beats = {b["id"] for b in ws["story_beats"]}
+        ordered_json_beats = [b["id"] for b in sorted(ws["story_beats"], key=lambda x: x["stage_index"])]
         arc = _live_probe(self, "campaign_full_arc", is_combat=False)
-        self.assertEqual(set(arc["completed_beats"]), json_beats)
+        self.assertEqual(arc["completed_beats"], ordered_json_beats)
 
     @combination(
         ("F08", "F12"),
@@ -446,6 +465,8 @@ class Tier3CrossFeatureCombinationTests(E2ETestCase):
     def test_t3_c26_f03_f19_headless_probes_preserve_clean_git_trunk_hygiene(self) -> None:
         smoke = self.probes.run_godot_smoke("all")
         self.assertEqual(smoke.returncode, 0, smoke.combined_output)
+        self.assertIn("[SMOKE TEST PASS] Suite 'all'", smoke.combined_output)
+        assert_no_godot_runtime_leaks(smoke.combined_output, "--smoke-test")
         _ = _live_probe(self, "campaign_full_arc", is_combat=False)
         st = self.probes.run_git("status", "--porcelain")
         self.assertEqual(st.returncode, 0)

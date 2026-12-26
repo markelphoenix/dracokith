@@ -215,8 +215,7 @@ class Tier2F06StoryProgressionBoundariesTests(E2ETestCase):
     def test_t2_f06_recruit_unknown_hero_id_handled_safely(self) -> None:
         sync = self.require_core_section("six_stage_recruitment")["leader_level_sync"]
         self.assertEqual(sync["count_after_unknown"], sync["count_after_dup"])
-        if sync["unknown_recruit_success"] is not None:
-            self.assertFalse(sync["unknown_recruit_success"])
+        self.assertIs(sync["unknown_recruit_success"], False)
 
     @feature(
         "F06",
@@ -228,8 +227,7 @@ class Tier2F06StoryProgressionBoundariesTests(E2ETestCase):
         rec = self.require_core_section("six_stage_recruitment")
         self.assertEqual(rec["count_after_all_beats"], 6)
         self.assertEqual(rec["count_after_dup_beat"], 6)
-        if rec["unknown_beat_success"] is not None:
-            self.assertFalse(rec["unknown_beat_success"])
+        self.assertIs(rec["unknown_beat_success"], False)
 
     @feature(
         "F06",

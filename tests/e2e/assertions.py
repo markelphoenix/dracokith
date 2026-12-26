@@ -23,6 +23,7 @@ from tests.e2e.contracts import (
     MIN_OPEN_STAGE_EXECUTING,
     MIN_OPEN_STAGE_ROOT,
     PROBE_REQUIRED_KEYS,
+    STAGE_UNLOCKED_ZONES,
     STORY_BEAT_TRIGGER_TYPES,
     expected_features_at_stage,
 )
@@ -102,41 +103,19 @@ def assert_probe_schema_and_pass(
         assert_number_not_bool(payload["top_chrome_px"], f"{expected_scenario}.top_chrome_px")
         assert_number_not_bool(payload["bottom_chrome_px"], f"{expected_scenario}.bottom_chrome_px")
     else:
-        ui_root = payload["ui_state_root"]
-        if ui_root is not None and not isinstance(ui_root, str):
-            raise AssertionError(f"{expected_scenario}.ui_state_root must be str or None, got {ui_root!r}")
-        prim = (
-            None
-            if payload["primary_root_buttons"] is None
-            else assert_int_not_bool(payload["primary_root_buttons"], f"{expected_scenario}.primary_root_buttons")
-        )
-        tot = (
-            None
-            if payload["total_root_buttons"] is None
-            else assert_int_not_bool(payload["total_root_buttons"], f"{expected_scenario}.total_root_buttons")
-        )
-        ratio_root = (
-            None
-            if payload["open_stage_ratio_root"] is None
-            else assert_number_not_bool(payload["open_stage_ratio_root"], f"{expected_scenario}.open_stage_ratio_root")
-        )
-        ratio_exec = (
-            None
-            if payload["open_stage_ratio_executing"] is None
-            else assert_number_not_bool(
-                payload["open_stage_ratio_executing"], f"{expected_scenario}.open_stage_ratio_executing"
-            )
-        )
-        top_px = (
-            None
-            if payload["top_chrome_px"] is None
-            else assert_number_not_bool(payload["top_chrome_px"], f"{expected_scenario}.top_chrome_px")
-        )
-        bot_px = (
-            None
-            if payload["bottom_chrome_px"] is None
-            else assert_number_not_bool(payload["bottom_chrome_px"], f"{expected_scenario}.bottom_chrome_px")
-        )
+        for null_field in (
+            "ui_state_root",
+            "primary_root_buttons",
+            "total_root_buttons",
+            "open_stage_ratio_root",
+            "open_stage_ratio_executing",
+            "top_chrome_px",
+            "bottom_chrome_px",
+        ):
+            if payload[null_field] is not None:
+                raise AssertionError(
+                    f"{expected_scenario}: non-combat probe must emit {null_field}=None, got {payload[null_field]!r}"
+                )
 
     assert_bool(payload["has_permanent_sidebars"], f"{expected_scenario}.has_permanent_sidebars")
     assert_bool(payload["back_row_visible"], f"{expected_scenario}.back_row_visible")
@@ -155,20 +134,17 @@ def assert_probe_schema_and_pass(
     if is_combat:
         assert_combat_hud_budgets(payload)
     else:
-        if payload["has_permanent_sidebars"] is not False:
-            raise AssertionError(f"{expected_scenario}: has_permanent_sidebars must be False")
-        if prim is not None and not (0 <= prim <= MAX_PRIMARY_ROOT_BUTTONS):
-            raise AssertionError(f"{expected_scenario}: primary_root_buttons {prim} out of [0..{MAX_PRIMARY_ROOT_BUTTONS}]")
-        if tot is not None and not (0 <= tot <= MAX_TOTAL_ROOT_BUTTONS):
-            raise AssertionError(f"{expected_scenario}: total_root_buttons {tot} out of [0..{MAX_TOTAL_ROOT_BUTTONS}]")
-        if ratio_root is not None and (not (0.0 <= ratio_root <= 1.0) or (ratio_root > 0.0 and ratio_root < MIN_OPEN_STAGE_ROOT)):
-            raise AssertionError(f"{expected_scenario}: open_stage_ratio_root {ratio_root} invalid")
-        if ratio_exec is not None and (not (0.0 <= ratio_exec <= 1.0) or (ratio_exec > 0.0 and ratio_exec < MIN_OPEN_STAGE_EXECUTING)):
-            raise AssertionError(f"{expected_scenario}: open_stage_ratio_executing {ratio_exec} invalid")
-        if top_px is not None and not (0.0 <= top_px <= MAX_TOP_CHROME_PX):
-            raise AssertionError(f"{expected_scenario}: top_chrome_px {top_px} exceeds {MAX_TOP_CHROME_PX}")
-        if bot_px is not None and not (0.0 <= bot_px <= MAX_BOTTOM_CHROME_PX):
-            raise AssertionError(f"{expected_scenario}: bottom_chrome_px {bot_px} exceeds {MAX_BOTTOM_CHROME_PX}")
+        for hud_flag in (
+            "has_permanent_sidebars",
+            "back_row_visible",
+            "reserve_vent_pill_visible",
+            "strain_pill_visible",
+            "dragon_cmd_visible",
+        ):
+            if payload[hud_flag] is not False:
+                raise AssertionError(
+                    f"{expected_scenario}: non-combat probe must report {hud_flag}=False, got {payload[hud_flag]!r}"
+                )
 
     return payload
 
@@ -272,46 +248,38 @@ def assert_stage_progressive_disclosure(
     missing_feats = sorted(expected_feats - unlocked_features)
     if missing_feats:
         raise AssertionError(f"{scen}: missing expected feature flags for Stage {expected_stage}: {missing_feats}")
+    extra_feats = sorted(unlocked_features - expected_feats)
+    if extra_feats:
+        raise AssertionError(
+            f"{scen}: Stage {expected_stage} leaked premature/unknown feature flags: {extra_feats}"
+        )
 
-    # For all campaign stages 0..4, no future story beats beyond expected_stage may appear in completed_beats.
-    if 0 <= expected_stage < len(CANONICAL_STORY_BEAT_IDS) - 1:
-        forbidden_beats = set(CANONICAL_STORY_BEAT_IDS[expected_stage + 1 :]) & completed_beats
-        if forbidden_beats:
-            raise AssertionError(
-                f"{scen}: Stage {expected_stage} leaked future completed beats: {sorted(forbidden_beats)}"
-            )
+    expected_zones = set(STAGE_UNLOCKED_ZONES[min(expected_stage, 5)])
+    if unlocked_zones != expected_zones:
+        raise AssertionError(
+            f"{scen}: Stage {expected_stage} unlocked_zones mismatch: expected {sorted(expected_zones)}, got {sorted(unlocked_zones)}"
+        )
+
+    unknown_beats = sorted(completed_beats - set(CANONICAL_STORY_BEAT_IDS))
+    if unknown_beats:
+        raise AssertionError(f"{scen}: unknown completed_beats entries: {unknown_beats}")
 
     if expected_stage == 0:
-        for premature in ("feature_dragon_loom", "feature_reserve_lanes", "feature_kith_resonance", "feature_formations"):
-            if premature in unlocked_features:
-                raise AssertionError(f"{scen}: Stage 0 prematurely unlocked {premature}")
-        if "zone_pastoral_valley" not in unlocked_zones:
-            raise AssertionError(f"{scen}: Stage 0 missing zone_pastoral_valley")
-        for locked_zone in ("zone_frontier_haven", "zone_ancient_ruins"):
-            if locked_zone in unlocked_zones:
-                raise AssertionError(f"{scen}: Stage 0 prematurely unlocked {locked_zone}")
-    elif expected_stage == 1:
-        for premature in ("feature_dragon_loom", "feature_reserve_lanes"):
-            if premature in unlocked_features:
-                raise AssertionError(f"{scen}: Stage 1 prematurely unlocked {premature}")
-        for locked_zone in ("zone_frontier_haven", "zone_ancient_ruins"):
-            if locked_zone in unlocked_zones:
-                raise AssertionError(f"{scen}: Stage 1 prematurely unlocked {locked_zone}")
-    elif expected_stage == 2:
-        if "feature_reserve_lanes" in unlocked_features:
-            raise AssertionError(f"{scen}: Stage 2 prematurely unlocked feature_reserve_lanes")
-        for locked_zone in ("zone_frontier_haven", "zone_ancient_ruins"):
-            if locked_zone in unlocked_zones:
-                raise AssertionError(f"{scen}: Stage 2 prematurely unlocked {locked_zone}")
-    elif expected_stage in (3, 4):
-        if "zone_frontier_haven" not in unlocked_zones:
-            raise AssertionError(f"{scen}: Stage {expected_stage} must unlock zone_frontier_haven")
-        if "zone_ancient_ruins" in unlocked_zones:
-            raise AssertionError(f"{scen}: Stage {expected_stage} prematurely unlocked zone_ancient_ruins")
-    elif expected_stage >= 5:
-        for zone_id in CANONICAL_ZONES:
-            if zone_id not in unlocked_zones:
-                raise AssertionError(f"{scen}: Stage {expected_stage} missing unlocked zone {zone_id}")
+        if completed_beats not in (set(), {"beat_00_valley_arrival"}):
+            raise AssertionError(
+                f"{scen}: Stage 0 completed_beats must be [] or ['beat_00_valley_arrival'], got {sorted(completed_beats)}"
+            )
+    elif expected_stage in (1, 2, 3, 4):
+        expected_beats = set(CANONICAL_STORY_BEAT_IDS[: expected_stage + 1])
+        if completed_beats != expected_beats:
+            raise AssertionError(
+                f"{scen}: Stage {expected_stage} completed_beats mismatch: expected {sorted(expected_beats)}, got {sorted(completed_beats)}"
+            )
+    else:
+        if completed_beats not in (set(), set(CANONICAL_STORY_BEAT_IDS)):
+            raise AssertionError(
+                f"{scen}: Stage {expected_stage} completed_beats must be [] (Sandbox) or all 6 beats, got {sorted(completed_beats)}"
+            )
 
 
 def normalize_snake_enum(raw: Any) -> str:
@@ -619,16 +587,22 @@ def assert_semantic_patterns(text: str, patterns: Sequence[tuple[str, str]], lab
 
 
 def assert_no_godot_runtime_leaks(output_text: str, label: str) -> None:
-    """Assert headless Godot stdout+stderr contains zero script errors, exceptions, or ObjectDB leaks."""
+    """Assert headless Godot stdout+stderr contains zero script errors, exceptions, or ObjectDB/RID leaks."""
     forbidden_patterns = (
         r"SCRIPT ERROR:",
+        r"^\s*ERROR:",
         r"ObjectDB instances leaked",
         r"RID allocations.*were leaked",
+        r"RIDs of type .* were leaked",
+        r"Orphan StringName:",
+        r"resources still in use at exit",
         r"NullReferenceException",
+        r"System\.[A-Za-z0-9_.]+Exception:",
         r"Unhandled exception",
         r"\[SMOKE TEST FAIL\]",
+        r"\[E2E PROBE FAIL\]",
     )
     for pat in forbidden_patterns:
-        match = re.search(pat, output_text, flags=re.IGNORECASE)
+        match = re.search(pat, output_text, flags=re.IGNORECASE | re.MULTILINE)
         if match:
             raise AssertionError(f"{label}: detected runtime error/leak marker {match.group(0)!r}")

@@ -1366,6 +1366,7 @@ public partial class HeadlessE2eProbeRunner : Node
         session.DeleteSnapshotOnDisk(CampaignSnapshotSlot);
 
         PopulateProgressionFields(session.State, session.Db, report);
+        PopulateOutOfCombatHudVisibilityFlags((Node?)GetTree()?.Root ?? _main, report);
         report.Details["title_split_verified"] = titleSplitVerified;
         report.Details["live_world_story_dialogue_verified"] = beat0LiveWorld && beat0HasNonNeutralExpression && allStoryDialoguesFitViewport;
         report.Details["party_progression"] = partyProgression;
@@ -1867,6 +1868,7 @@ public partial class HeadlessE2eProbeRunner : Node
                                                        outOfCombatSwapBackOk;
 
         PopulateProgressionFields(session.State, session.Db, report);
+        PopulateOutOfCombatHudVisibilityFlags((Node?)GetTree()?.Root ?? _main, report);
         report.Details["title_sandbox_cta_verified"] = titleSandboxCtaVerified;
         report.Details["f1_reset_stage0_verified"] = f1ResetStage0Verified;
         report.Details["f1_pre_beat00_snapshot_load_verified"] = f1PreBeat00SnapshotLoadVerified;
@@ -2611,6 +2613,96 @@ public partial class HeadlessE2eProbeRunner : Node
         report.UnlockedZones = state.Progression.UnlockedZoneIds
             .OrderBy(z => z, StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>
+    /// Samples the 5 Combat HUD visibility booleans from the live Godot scene tree for
+    /// out-of-combat probes (<c>campaign_full_arc</c>, <c>sandbox_and_f1_jump</c>).
+    /// If any <see cref="CombatHudController"/> is mounted and currently visible in the tree
+    /// (catching any leaked-combat-HUD defect), aggregates its live telemetry getters; otherwise
+    /// records truthful <see langword="false"/> visibility flags while keeping the 7 combat-layout
+    /// metrics (<c>UiStateRoot</c>..<c>BottomChromePx</c>) unset (<see langword="null"/>).
+    /// </summary>
+    private static void PopulateOutOfCombatHudVisibilityFlags(Node? root, HeadlessE2eProbeReport report)
+    {
+        bool hasPermanentSidebars = false;
+        bool backRowVisible = false;
+        bool reserveVentPillVisible = false;
+        bool strainPillVisible = false;
+        bool dragonCmdVisible = false;
+
+        if (root is not null && GodotObject.IsInstanceValid(root))
+        {
+            var queue = new Queue<Node>();
+            queue.Enqueue(root);
+            while (queue.Count > 0)
+            {
+                Node current = queue.Dequeue();
+                if (!GodotObject.IsInstanceValid(current) || current.IsQueuedForDeletion())
+                {
+                    continue;
+                }
+
+                if (current is CombatHudController hud && IsControlEffectivelyVisibleInTree(hud))
+                {
+                    hasPermanentSidebars |= hud.HasPermanentSidebars();
+                    backRowVisible |= hud.IsBackRowVisible();
+                    reserveVentPillVisible |= hud.IsReserveVentPillVisible();
+                    strainPillVisible |= hud.IsStrainPillVisible();
+                    dragonCmdVisible |= hud.IsDragonCommandVisible();
+                }
+
+                int childCount = current.GetChildCount();
+                for (int i = 0; i < childCount; i++)
+                {
+                    queue.Enqueue(current.GetChild(i));
+                }
+            }
+        }
+
+        report.HasPermanentSidebars = hasPermanentSidebars;
+        report.BackRowVisible = backRowVisible;
+        report.ReserveVentPillVisible = reserveVentPillVisible;
+        report.StrainPillVisible = strainPillVisible;
+        report.DragonCmdVisible = dragonCmdVisible;
+    }
+
+    internal static bool IsControlEffectivelyVisibleInTree(Control control)
+    {
+        if (!GodotObject.IsInstanceValid(control) ||
+            control.IsQueuedForDeletion() ||
+            !control.IsInsideTree() ||
+            !control.IsVisibleInTree())
+        {
+            return false;
+        }
+
+        CanvasLayer? ownerLayer = control.GetCanvasLayerNode();
+        if (ownerLayer is not null &&
+            (!GodotObject.IsInstanceValid(ownerLayer) ||
+             ownerLayer.IsQueuedForDeletion() ||
+             !ownerLayer.Visible))
+        {
+            return false;
+        }
+
+        Node? ancestor = control.GetParent();
+        while (ancestor is not null)
+        {
+            if (!GodotObject.IsInstanceValid(ancestor) || ancestor.IsQueuedForDeletion())
+            {
+                return false;
+            }
+
+            if (ancestor is Window win && !win.Visible)
+            {
+                return false;
+            }
+
+            ancestor = ancestor.GetParent();
+        }
+
+        return true;
     }
 
     private GameSession RequireInitializedSession()

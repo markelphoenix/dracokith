@@ -43,7 +43,7 @@ from tests.e2e.contracts import (
     GODOT_KEY_TAB,
     PROBE_REQUIRED_KEYS,
 )
-from tests.e2e.harness import ProbeCache, REPO_ROOT
+from tests.e2e.harness import ProbeCache, REPO_ROOT, _safe_key
 from tests.e2e.registry import (
     audit_ast_integrity,
     audit_coverage,
@@ -289,6 +289,17 @@ class SelfTestDiscoveryAndCoverageAudit(unittest.TestCase):
             self.assertNotIn("selftest", item.module_name)
             self.assertIn(item.tier, (1, 2, 3, 4))
 
+        tier5_items = discover_tier_tests((5,))
+        self.assertEqual(len(tier5_items), 9)
+        for item in tier5_items:
+            self.assertNotIn("selftest", item.module_name)
+            self.assertEqual(item.tier, 5)
+            self.assertEqual(item.meta.kind, "adversarial")
+
+        combined_summary = summarize_coverage(discover_tier_tests((1, 2, 3, 4, 5)))
+        self.assertEqual(combined_summary["tier_counts"][5], 9)
+        self.assertEqual(combined_summary["grand_total"], 263)
+
 
 class SelfTestAstIntegrityAudit(unittest.TestCase):
     """2. Real AST audit over all tier1..tier4 modules + harness.py, plus negative scanner proof."""
@@ -321,6 +332,18 @@ class SelfTestAstIntegrityAudit(unittest.TestCase):
                 "        self.assertEqual(x, 3)\n",
                 encoding="utf-8",
             )
+            t5 = tmp_root / "tier5"
+            t5.mkdir(parents=True)
+            (t5 / "test_bad_t5.py").write_text(
+                "import unittest\n"
+                "class BadT5(unittest.TestCase):\n"
+                "    def test_ord_taut_same(self):\n"
+                "        x = len('dracokith')\n"
+                "        self.assertGreaterEqual(x, x)\n"
+                "    def test_ord_taut_const(self):\n"
+                "        self.assertLess(1, 2)\n",
+                encoding="utf-8",
+            )
             (tmp_root / "harness.py").write_text(
                 "def run(use_mock=False):\n    return use_mock\n",
                 encoding="utf-8",
@@ -330,6 +353,8 @@ class SelfTestAstIntegrityAudit(unittest.TestCase):
             self.assertIn("Forbidden import", joined)
             self.assertIn("Empty/pass/return-only", joined)
             self.assertIn("Tautological assertion", joined)
+            self.assertIn("test_ord_taut_same", joined)
+            self.assertIn("test_ord_taut_const", joined)
             self.assertIn("Forbidden skip decorator", joined)
             self.assertIn("Duplicate AST body", joined)
             self.assertIn("Forbidden fallback parameter", joined)
@@ -397,6 +422,16 @@ class SelfTestProbeCacheBehavior(unittest.TestCase):
             )
             self.assertEqual(r_fail.returncode, 7)
             self.assertIn("boom", r_fail.stderr)
+
+            # B-H06: _safe_key must be collision-resistant and immune to '..' path traversal.
+            self.assertEqual(_safe_key("combat_stage0_solo"), "combat_stage0_solo")
+            self.assertEqual(_safe_key("combat-ux"), "combat-ux")
+            distinct_keys = {_safe_key(""), _safe_key("empty"), _safe_key("///")}
+            self.assertEqual(len(distinct_keys), 3)
+            self.assertNotEqual(_safe_key("../escape_attempt"), _safe_key(".._escape_attempt"))
+            self.assertNotEqual(_safe_key(".."), "..")
+            dotdot_xdg = pathlib.Path(cache2.build_isolated_xdg_env("..")["XDG_DATA_HOME"]).resolve()
+            self.assertEqual(dotdot_xdg.parent, (cache_dir / "xdg").resolve())
 
     def test_selftest_ephemeral_probe_cache_cleanup_removes_temp_dir(self) -> None:
         old_env = os.environ.pop("DRACOKITH_E2E_CACHE_DIR", None)
@@ -468,6 +503,20 @@ class SelfTestValidatorDefectSensitivity(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_probe_schema_and_pass(non_combat_nullable, "campaign_full_arc", is_combat=True)
 
+        # B-H01: Non-combat probes MUST reject leaked combat-HUD visibility flags and non-None layout metrics.
+        for label, bad_non_combat in (
+            ("non_combat_back_row_true", {**non_combat_nullable, "back_row_visible": True}),
+            ("non_combat_vent_pill_true", {**non_combat_nullable, "reserve_vent_pill_visible": True}),
+            ("non_combat_strain_pill_true", {**non_combat_nullable, "strain_pill_visible": True}),
+            ("non_combat_dragon_cmd_true", {**non_combat_nullable, "dragon_cmd_visible": True}),
+            ("non_combat_ui_state_corrupt", {**non_combat_nullable, "ui_state_root": "CORRUPT_STATE"}),
+            ("non_combat_zero_ratio_root", {**non_combat_nullable, "open_stage_ratio_root": 0.0}),
+            ("non_combat_zero_ratio_exec", {**non_combat_nullable, "open_stage_ratio_executing": 0.0}),
+            ("non_combat_zero_buttons", {**non_combat_nullable, "primary_root_buttons": 0}),
+        ):
+            with self.assertRaises(AssertionError, msg=f"Non-combat validator failed to reject {label}"):
+                assert_probe_schema_and_pass(bad_non_combat, "campaign_full_arc", is_combat=False)
+
         # Direct bool-trap checks on numeric helpers.
         with self.assertRaises(AssertionError):
             assert_int_not_bool(True, "bool_int")
@@ -489,7 +538,10 @@ class SelfTestValidatorDefectSensitivity(unittest.TestCase):
             ("s0_vent_pill_visible", {**s0, "reserve_vent_pill_visible": True}),
             ("s0_leaked_beat01", {**s0, "completed_beats": ["beat_00_valley_arrival", "beat_01_recruit_torin"]}),
             ("s0_leaked_haven", {**s0, "unlocked_zones": ["zone_pastoral_valley", "zone_frontier_haven"]}),
+            ("s0_leaked_unknown_zone", {**s0, "unlocked_zones": ["zone_pastoral_valley", "zone_invented"]}),
             ("s0_leaked_dragon_flag", {**s0, "unlocked_features": ["feature_basic_combat", "feature_hero_skills", "feature_dragon_loom"]}),
+            ("s0_leaked_scan_flag", {**s0, "unlocked_features": ["feature_basic_combat", "feature_hero_skills", "feature_scan_codex"]}),
+            ("s0_leaked_cozy_flag", {**s0, "unlocked_features": ["feature_basic_combat", "feature_hero_skills", "feature_cozy_loops"]}),
         ]
         for label, bad in bad_stage0_cases:
             with self.assertRaises(AssertionError, msg=f"Stage 0 disclosure failed to catch {label}"):
@@ -507,7 +559,7 @@ class SelfTestValidatorDefectSensitivity(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_stage_progressive_disclosure({**s1, "stage_index": 2}, expected_stage=1, expected_party_count=2)
 
-        # Stage 3 missing back_row_visible=True or leaking beat_05 MUST fail, while reserve_vent_pill_visible can be True OR False.
+        # Stage 3 missing back_row_visible=True, leaking beat_05, premature cozy/garbage flags, or empty beats MUST fail!
         s3 = _make_valid_combat_probe(scenario="combat_stage3_reserve", stage=3, party_count=4)
         assert_stage_progressive_disclosure(s3, expected_stage=3, expected_party_count=4)
         assert_stage_progressive_disclosure({**s3, "reserve_vent_pill_visible": True}, expected_stage=3, expected_party_count=4)
@@ -516,6 +568,24 @@ class SelfTestValidatorDefectSensitivity(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_stage_progressive_disclosure(
                 {**s3, "completed_beats": [*s3["completed_beats"], "beat_05_recruit_nyssa_bond"]},
+                expected_stage=3,
+                expected_party_count=4,
+            )
+        with self.assertRaises(AssertionError):
+            assert_stage_progressive_disclosure(
+                {**s3, "completed_beats": []},
+                expected_stage=3,
+                expected_party_count=4,
+            )
+        with self.assertRaises(AssertionError):
+            assert_stage_progressive_disclosure(
+                {**s3, "unlocked_features": [*s3["unlocked_features"], "feature_cozy_loops"]},
+                expected_stage=3,
+                expected_party_count=4,
+            )
+        with self.assertRaises(AssertionError):
+            assert_stage_progressive_disclosure(
+                {**s3, "unlocked_features": [*s3["unlocked_features"], "feature_invented_garbage"]},
                 expected_stage=3,
                 expected_party_count=4,
             )
@@ -632,13 +702,22 @@ class SelfTestValidatorDefectSensitivity(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_markdown_hygiene(good_md + "```csharp\nint x = 1;\n", "fence.md")
 
-        assert_no_godot_runtime_leaks("[SMOKE TEST PASS]\nAll checks ok.", "clean")
+        assert_no_godot_runtime_leaks(
+            "[SMOKE TEST PASS]\n[HEADLESS CLI ERROR] invalid scenario\n[HEADLESS E2E PROBE ERROR] bad path\nAll checks ok.",
+            "clean",
+        )
         for bad_log in (
             "SCRIPT ERROR: invalid call",
+            "ERROR: Failed to bind combat target",
             "ERROR: 12 ObjectDB instances leaked at exit",
+            'WARNING: 4 RIDs of type "Mesh" were leaked.',
+            "WARNING: 12 Orphan StringName: combat_hud",
+            "WARNING: 3 resources still in use at exit",
+            "System.InvalidOperationException: invalid combat state",
             "Unhandled exception. System.NullReferenceException",
+            "[E2E PROBE FAIL] scenario=combat_stage0_solo",
         ):
-            with self.assertRaises(AssertionError):
+            with self.assertRaises(AssertionError, msg=f"Leak detector missed: {bad_log}"):
                 assert_no_godot_runtime_leaks(bad_log, "leaky")
 
     def test_selftest_doc_regexes_support_markdown_tables_and_reject_baseline_false_positives(self) -> None:
@@ -692,6 +771,13 @@ class SelfTestCliAndRepoHygiene(unittest.TestCase):
         self.assertEqual(rc_list, 0)
         self.assertIn("Grand Total=254", out_buf.getvalue())
         self.assertEqual(len(CANONICAL_FEATURE_FLAG_VALUES), 13)
+
+        t5_buf = io.StringIO()
+        with redirect_stdout(t5_buf):
+            rc_t5 = runner.main(["--tier", "5", "--list"])
+        self.assertEqual(rc_t5, 0)
+        self.assertIn("Tier 5=9", t5_buf.getvalue())
+        self.assertIn("Grand Total=9", t5_buf.getvalue())
 
         for bad_argv in (
             ["--tier", "99"],

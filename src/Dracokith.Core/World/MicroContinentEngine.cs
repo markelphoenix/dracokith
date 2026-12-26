@@ -663,6 +663,8 @@ public static class MicroContinentEngine
                            game.Party.HasHero(line.Speaker))
             .ToList();
 
+        game.WorldSlice.EnsureCollectionsNormalized();
+
         if (game.WorldSlice.MoralChoicesByNode.TryGetValue(choice.Id, out string? previousOptionId))
         {
             if (string.Equals(previousOptionId, selectedOption.Id, StringComparison.Ordinal))
@@ -673,7 +675,7 @@ public static class MicroContinentEngine
                     choice.Id,
                     selectedOption.Id,
                     selectedOption.EndingFlag,
-                    selectedOption.RewardItemId,
+                    null,
                     recruitedAffirmingHeroIds,
                     filteredReactionLines,
                     [],
@@ -698,20 +700,32 @@ public static class MicroContinentEngine
             game.WorldSlice.EndingFlags.Add(selectedOption.EndingFlag);
         }
 
-        if (!string.IsNullOrWhiteSpace(selectedOption.RewardItemId) &&
-            game.Party.GetItemCount(selectedOption.RewardItemId) == 0)
+        // Relic reward is strictly once per moral choice node per playthrough and never duplicated
+        // if already owned in Inventory OR equipped on any hero (prevents equip+toggle & dual-relic exploits).
+        string? grantedRewardItemId = null;
+        if (!game.WorldSlice.ClaimedMoralChoiceRewardsByNode.ContainsKey(choice.Id) &&
+            !string.IsNullOrWhiteSpace(selectedOption.RewardItemId))
         {
-            game.Party.AddItem(selectedOption.RewardItemId, 1);
+            game.WorldSlice.ClaimedMoralChoiceRewardsByNode[choice.Id] = selectedOption.RewardItemId;
+            if (!HasItemInInventoryOrEquipped(game.Party, selectedOption.RewardItemId))
+            {
+                game.Party.AddItem(selectedOption.RewardItemId, 1);
+                grantedRewardItemId = selectedOption.RewardItemId;
+            }
         }
 
+        // Affirming companion Bond XP is strictly once per moral choice node per playthrough.
         var bondAwards = new List<BondAwardResult>();
-        for (int i = 0; i < recruitedAffirmingHeroIds.Count; i++)
+        if (game.WorldSlice.ClaimedMoralChoiceBondNodeIds.Add(choice.Id))
         {
-            string heroId = recruitedAffirmingHeroIds[i];
-            if (db.Heroes.TryGetValue(heroId, out HeroDefinition? heroDef) &&
-                (heroDef.Romanceable || heroDef.BroBond))
+            for (int i = 0; i < recruitedAffirmingHeroIds.Count; i++)
             {
-                bondAwards.Add(BondEngine.AddAffinity(game, db, heroId, MoralAffirmationBondXp));
+                string heroId = recruitedAffirmingHeroIds[i];
+                if (db.Heroes.TryGetValue(heroId, out HeroDefinition? heroDef) &&
+                    (heroDef.Romanceable || heroDef.BroBond))
+                {
+                    bondAwards.Add(BondEngine.AddAffinity(game, db, heroId, MoralAffirmationBondXp));
+                }
             }
         }
 
@@ -723,11 +737,50 @@ public static class MicroContinentEngine
             choice.Id,
             selectedOption.Id,
             selectedOption.EndingFlag,
-            selectedOption.RewardItemId,
+            grantedRewardItemId,
             recruitedAffirmingHeroIds,
             filteredReactionLines,
             bondAwards,
             updatedSummary);
+    }
+
+    private static bool HasItemInInventoryOrEquipped(PartyState party, string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return false;
+        }
+
+        if (party.GetItemCount(itemId) > 0)
+        {
+            return true;
+        }
+
+        foreach (string? equipped in party.EquippedAccessories.Values)
+        {
+            if (string.Equals(equipped, itemId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        foreach (string? equipped in party.EquippedWeapons.Values)
+        {
+            if (string.Equals(equipped, itemId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        foreach (string? equipped in party.EquippedArmor.Values)
+        {
+            if (string.Equals(equipped, itemId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -872,8 +925,11 @@ public static class MicroContinentEngine
         game.WorldSlice.RespawnPackIds.Clear();
         game.WorldSlice.LootedShrineIds.Clear();
         game.WorldSlice.LootedForageNodeIds.Clear();
+        game.WorldSlice.EnsureCollectionsNormalized();
         game.WorldSlice.SelectedMoralChoiceId = null;
         game.WorldSlice.MoralChoicesByNode.Clear();
+        game.WorldSlice.ClaimedMoralChoiceBondNodeIds.Clear();
+        game.WorldSlice.ClaimedMoralChoiceRewardsByNode.Clear();
         game.WorldSlice.EndingFlags.Clear();
         game.WorldSlice.TriggeredBanterIds.Clear();
         game.WorldSlice.VisitedZoneIds.Clear();

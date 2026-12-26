@@ -63,6 +63,17 @@ public sealed class HeroRuntimeState
     /// </summary>
     [JsonPropertyName("equipped_codex_skill_ids")]
     public List<string> EquippedCodexSkillIds { get; set; } = [];
+
+    public void EnsureCollectionsNormalized()
+    {
+        HeroId ??= string.Empty;
+        MentorHistory = MentorHistory is null
+            ? []
+            : MentorHistory.Where(s => s is not null).ToList();
+        EquippedCodexSkillIds = EquippedCodexSkillIds is null
+            ? []
+            : EquippedCodexSkillIds.Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+    }
 }
 
 /// <summary>
@@ -190,6 +201,67 @@ public sealed class PartyState
     }
 
     /// <summary>
+    /// Coalesces null collections after JSON deserialization, removes null/blank elements,
+    /// normalizes each hero's inner collections, and enforces <see cref="StringComparer.Ordinal"/>
+    /// across all party sets and dictionaries.
+    /// </summary>
+    public void EnsureCollectionsNormalized()
+    {
+        Heroes = Heroes is null
+            ? []
+            : Heroes.Where(h => h is not null).ToList();
+        for (int i = 0; i < Heroes.Count; i++)
+        {
+            Heroes[i].EnsureCollectionsNormalized();
+        }
+
+        UnlockedAspectIds = NormalizeStringSet(UnlockedAspectIds);
+        DiscoveredLoomRecipes = NormalizeStringSet(DiscoveredLoomRecipes);
+        LearnedCodexSkillIds = NormalizeStringSet(LearnedCodexSkillIds);
+        SkillInsightPips = NormalizeStringDictionary(SkillInsightPips);
+        ScannedEnemyIds = NormalizeStringSet(ScannedEnemyIds);
+        BestiaryKilledEnemyIds = NormalizeStringSet(BestiaryKilledEnemyIds);
+        Inventory = NormalizeStringDictionary(Inventory);
+        EquippedWeapons = NormalizeStringDictionary(EquippedWeapons);
+        EquippedArmor = NormalizeStringDictionary(EquippedArmor);
+        EquippedAccessories = NormalizeStringDictionary(EquippedAccessories);
+    }
+
+    private static HashSet<string> NormalizeStringSet(HashSet<string>? source)
+    {
+        var normalized = new HashSet<string>(StringComparer.Ordinal);
+        if (source is not null)
+        {
+            foreach (string item in source)
+            {
+                if (!string.IsNullOrWhiteSpace(item))
+                {
+                    normalized.Add(item);
+                }
+            }
+        }
+
+        return normalized;
+    }
+
+    private static Dictionary<string, T> NormalizeStringDictionary<T>(Dictionary<string, T>? source)
+    {
+        var normalized = new Dictionary<string, T>(StringComparer.Ordinal);
+        if (source is not null)
+        {
+            foreach (KeyValuePair<string, T> kvp in source)
+            {
+                if (!string.IsNullOrWhiteSpace(kvp.Key))
+                {
+                    normalized[kvp.Key] = kvp.Value;
+                }
+            }
+        }
+
+        return normalized;
+    }
+
+    /// <summary>
     /// Guarantees <see cref="FrontIndices"/> and <see cref="BackIndices"/> are strictly length 3,
     /// clamps out-of-range or duplicate entries to <see cref="EmptySlot"/> (-1), slots any unslotted
     /// recruited heroes into the first open Front (0..2) then Back (3..5) slot, and guarantees at least
@@ -197,6 +269,8 @@ public sealed class PartyState
     /// </summary>
     public void EnsureSlotArraysNormalized()
     {
+        EnsureCollectionsNormalized();
+
         int[] newFront = [EmptySlot, EmptySlot, EmptySlot];
         int[] newBack = [EmptySlot, EmptySlot, EmptySlot];
         var placed = new HashSet<int>();
