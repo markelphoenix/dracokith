@@ -125,11 +125,15 @@ public sealed record DialogueLine
 
     [JsonPropertyName("text")]
     public string Text { get; init; } = string.Empty;
+
+    [JsonPropertyName("expression")]
+    public string Expression { get; init; } = "neutral";
 }
 
 /// <summary>
 /// Tolerant JSON converter allowing <see cref="DialogueLine"/> arrays to contain
-/// either simple strings or objects with <c>speaker</c>/<c>speaker_id</c> and <c>text</c>/<c>line</c>.
+/// either simple strings or objects with <c>speaker</c>/<c>speaker_id</c>, <c>text</c>/<c>line</c>,
+/// and optional <c>expression</c> (defaulting to <c>"neutral"</c>).
 /// </summary>
 public sealed class DialogueLineJsonConverter : JsonConverter<DialogueLine>
 {
@@ -137,7 +141,7 @@ public sealed class DialogueLineJsonConverter : JsonConverter<DialogueLine>
     {
         if (reader.TokenType == JsonTokenType.String)
         {
-            return new DialogueLine { Text = reader.GetString() ?? string.Empty };
+            return new DialogueLine { Text = reader.GetString() ?? string.Empty, Expression = "neutral" };
         }
 
         if (reader.TokenType != JsonTokenType.StartObject)
@@ -147,12 +151,13 @@ public sealed class DialogueLineJsonConverter : JsonConverter<DialogueLine>
 
         string? speaker = null;
         string text = string.Empty;
+        string expression = "neutral";
 
         while (reader.Read())
         {
             if (reader.TokenType == JsonTokenType.EndObject)
             {
-                return new DialogueLine { Speaker = speaker, Text = text };
+                return new DialogueLine { Speaker = speaker, Text = text, Expression = expression };
             }
 
             if (reader.TokenType != JsonTokenType.PropertyName)
@@ -175,6 +180,14 @@ public sealed class DialogueLineJsonConverter : JsonConverter<DialogueLine>
                 case "content":
                     text = reader.TokenType == JsonTokenType.Null ? string.Empty : (reader.GetString() ?? string.Empty);
                     break;
+                case "expression":
+                case "mood":
+                case "emotion":
+                    string? rawExpression = reader.TokenType == JsonTokenType.Null ? null : reader.GetString();
+                    expression = string.IsNullOrWhiteSpace(rawExpression)
+                        ? "neutral"
+                        : rawExpression.Trim().ToLowerInvariant();
+                    break;
                 default:
                     reader.Skip();
                     break;
@@ -192,6 +205,12 @@ public sealed class DialogueLineJsonConverter : JsonConverter<DialogueLine>
             writer.WriteString("speaker", value.Speaker);
         }
         writer.WriteString("text", value.Text);
+        string normalizedExpression = value.Expression?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (normalizedExpression.Length > 0 &&
+            !string.Equals(normalizedExpression, "neutral", StringComparison.Ordinal))
+        {
+            writer.WriteString("expression", normalizedExpression);
+        }
         writer.WriteEndObject();
     }
 }

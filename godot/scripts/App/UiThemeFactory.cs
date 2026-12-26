@@ -335,6 +335,122 @@ public static class UiThemeFactory
         _ => StrainHarmonic
     };
 
+    // =========================================================================
+    // Additive BoF III/IV Combat HUD Typography, Rim Colors & Glass Helpers (M3)
+    // =========================================================================
+
+    public const int CombatHeaderFontSize = 16;
+    public const int CombatPrimaryFontSize = 15;
+    public const int CombatBodyFontSize = 14;
+    public const int CombatTagFontSize = 13;
+
+    public static readonly Color RimAmbushGreen = new("#49D47A");
+    public static readonly Color RimSpeedBlue = new("#46A8F0");
+    public static readonly Color RimAlertRed = new("#E84B4B");
+
+    /// <summary>
+    /// Translucent dark-slate floating glass panel for BoF III/IV perimeter combat chrome.
+    /// </summary>
+    public static StyleBoxFlat CreateCombatGlassPanelStyle(
+        float alpha = 0.86f,
+        Color? border = null,
+        int padH = 8,
+        int padV = 4,
+        int cornerRadius = 6) => CreateFlatBox(
+        bg: new Color(SlateDark, alpha),
+        border: border ?? AntiqueGoldMuted,
+        borderWidth: 1,
+        cornerRadius: cornerRadius,
+        padH: padH,
+        padV: padV,
+        shadowSize: 4);
+
+    /// <summary>
+    /// Sleek floating top-strip pill style for Initiative Ribbon, Strain Pill, Speed/Log pills, and Action Banner.
+    /// </summary>
+    public static StyleBoxFlat CreateCombatPillStyle(
+        Color borderColor,
+        float bgAlpha = 0.88f,
+        int padH = 8,
+        int padV = 3) => CreateFlatBox(
+        bg: new Color(SlateVoid, bgAlpha),
+        border: borderColor,
+        borderWidth: 1,
+        cornerRadius: 6,
+        padH: padH,
+        padV: padV,
+        shadowSize: 3);
+
+    /// <summary>
+    /// Crisp slim vertical BoF IV command-row button style allowing 14px typography inside compact 23px rows.
+    /// </summary>
+    public static StyleBoxFlat CreateCombatCommandRowStyle(bool highlighted, Color accentColor) => new()
+    {
+        BgColor = highlighted
+            ? new Color(accentColor.Darkened(0.68f), 0.94f)
+            : new Color(SlateElevated, 0.84f),
+        BorderColor = highlighted ? accentColor : new Color(AntiqueGoldMuted, 0.65f),
+        BorderWidthLeft = highlighted ? 3 : 1,
+        BorderWidthRight = 0,
+        BorderWidthTop = 0,
+        BorderWidthBottom = 0,
+        CornerRadiusTopLeft = 3,
+        CornerRadiusTopRight = 3,
+        CornerRadiusBottomLeft = 3,
+        CornerRadiusBottomRight = 3,
+        ContentMarginLeft = 10,
+        ContentMarginRight = 8,
+        ContentMarginTop = 1,
+        ContentMarginBottom = 1,
+        AntiAliasing = true
+    };
+
+    /// <summary>
+    /// Slim 22px bottom contextual help footer bar style.
+    /// </summary>
+    public static StyleBoxFlat CreateCombatFooterStyle() => new()
+    {
+        BgColor = new Color(SlateVoid, 0.88f),
+        BorderColor = AntiqueGoldMuted,
+        BorderWidthLeft = 0,
+        BorderWidthRight = 0,
+        BorderWidthTop = 1,
+        BorderWidthBottom = 0,
+        CornerRadiusTopLeft = 0,
+        CornerRadiusTopRight = 0,
+        CornerRadiusBottomLeft = 0,
+        CornerRadiusBottomRight = 0,
+        ContentMarginLeft = 12,
+        ContentMarginRight = 12,
+        ContentMarginTop = 1,
+        ContentMarginBottom = 1,
+        AntiAliasing = true
+    };
+
+    /// <summary>
+    /// High-clarity floating popover style for Free Scan QuickInspect and on-demand Combat Log drawers.
+    /// </summary>
+    public static StyleBoxFlat CreateCombatInspectStyle(Color? border = null) => CreateFlatBox(
+        bg: new Color(SlateVoid, 0.94f),
+        border: border ?? DraconicAzure,
+        borderWidth: 2,
+        cornerRadius: 7,
+        padH: 12,
+        padV: 10,
+        shadowSize: 8);
+
+    /// <summary>
+    /// Warm translucent parchment banner style for celebratory highlights or high-contrast focus callouts.
+    /// </summary>
+    public static StyleBoxFlat CreateCombatParchmentBannerStyle(Color? border = null) => CreateFlatBox(
+        bg: new Color(ParchmentLight, 0.95f),
+        border: border ?? ParchmentBorder,
+        borderWidth: 2,
+        cornerRadius: 6,
+        padH: 12,
+        padV: 6,
+        shadowSize: 6);
+
     private static StyleBoxFlat CreateFlatBox(
         Color bg,
         Color border,

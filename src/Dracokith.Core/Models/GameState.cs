@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Dracokith.Core.Data;
+using Dracokith.Core.Progression;
 using Dracokith.Core.Rng;
 
 namespace Dracokith.Core.Models;
@@ -73,6 +74,9 @@ public sealed class GameState
 
     [JsonPropertyName("world_slice")]
     public WorldSliceState WorldSlice { get; set; } = new();
+
+    [JsonPropertyName("progression")]
+    public ProgressionState Progression { get; set; } = new();
 
     [JsonPropertyName("telemetry")]
     public TelemetryLog Telemetry { get; set; } = new();
@@ -166,6 +170,8 @@ public sealed class GameState
             }
         }
 
+        state.Party.EnsureSlotArraysNormalized();
+
         // Default unlocked Aspect Loom entries
         foreach (ChassisDefinition chassis in db.Chassis.Values)
         {
@@ -201,6 +207,88 @@ public sealed class GameState
             }
         }
 
+        InitializeSharedWorldDefaults(state, db);
+
+        state.Progression.StartMode = GameStartMode.VerticalSliceSandbox;
+        state.Progression.CurrentStoryStage = db.OrderedStoryBeats.Count > 0
+            ? db.OrderedStoryBeats[^1].StageIndex
+            : 5;
+        for (int i = 0; i < CanonicalFeatureFlags.AllList.Count; i++)
+        {
+            state.Progression.UnlockedFeatureFlags.Add(CanonicalFeatureFlags.AllList[i]);
+        }
+
+        foreach (string zoneId in db.Zones.Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            state.Progression.UnlockedZoneIds.Add(zoneId);
+        }
+
+        state.Progression.ActiveObjectiveBeatId = null;
+        state.Progression.CurrentObjectiveText = "All 6 heroes and Sunspire Reach zones are unlocked. Explore Alderbrook Vale, Hearthward Haven, and the Sunken Reliquary of Veyl freely.";
+
+        return state;
+    }
+
+    /// <summary>
+    /// Creates a deterministic Stage-0 organic <see cref="GameStartMode.StoryCampaign"/> starting
+    /// <see cref="GameState"/> with Solo Lv-10 Kael in Front Slot 0, Beat-0 combat flags pre-seeded,
+    /// zero Aspects/Mentors/Bonds unlocked, and <c>beat_00_valley_arrival</c> queued as the initial beat.
+    /// </summary>
+    public static GameState CreateStoryCampaignStart(
+        BalanceDatabase db,
+        DifficultyPreset difficulty = DifficultyPreset.Normal,
+        ulong rngSeed = SplitMix64Rng.DefaultSeed,
+        bool isNgPlus = false)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+
+        var state = new GameState
+        {
+            DifficultyPreset = difficulty,
+            IsNgPlus = isNgPlus,
+            RngState = rngSeed,
+            Zenny = 250,
+            PartyXpBank = 0,
+            ActiveZoneId = "zone_pastoral_valley",
+            ActiveFieldLeaderIndex = 0,
+            PlayerPosition = Vec3.Zero
+        };
+
+        state.WorldSlice.NgPlusVaultUnlocked = isNgPlus;
+        state.Mentors.EnsureCanonicalMetrics();
+
+        state.Progression = new ProgressionState
+        {
+            StartMode = GameStartMode.StoryCampaign,
+            CurrentStoryStage = 0,
+            ActiveObjectiveBeatId = db.StoryBeats.ContainsKey("beat_00_valley_arrival")
+                ? "beat_00_valley_arrival"
+                : (db.OrderedStoryBeats.Count > 0 ? db.OrderedStoryBeats[0].Id : null),
+            CurrentObjectiveText = db.StoryBeats.TryGetValue("beat_00_valley_arrival", out StoryBeatDefinition? beat0)
+                ? beat0.NextObjectiveText
+                : "Follow Alderbrook Ridge east past the thorn-choked trail and help Torin fend off the valley scout."
+        };
+        state.Progression.UnlockedFeatureFlags.Add(CanonicalFeatureFlags.BasicCombat);
+        state.Progression.UnlockedFeatureFlags.Add(CanonicalFeatureFlags.HeroSkills);
+        state.Progression.UnlockedZoneIds.Add("zone_pastoral_valley");
+
+        string starterHeroId = db.Heroes.ContainsKey("hero_kael")
+            ? "hero_kael"
+            : db.Heroes.Values
+                .OrderBy(h => h.StartingSlot)
+                .ThenBy(h => h.Id, StringComparer.Ordinal)
+                .First().Id;
+
+        StoryProgressionEngine.RecruitHero(state, db, starterHeroId, levelOverride: 10);
+        state.Party.EnsureSlotArraysNormalized();
+
+        InitializeSharedWorldDefaults(state, db);
+
+        return state;
+    }
+
+    private static void InitializeSharedWorldDefaults(GameState state, BalanceDatabase db)
+    {
         // Default Fishing Rods & starter Lures
         state.Fishing.UnlockedRodIds.Clear();
         foreach (FishingRodDefinition rod in db.FishingRods.Values)
@@ -264,8 +352,6 @@ public sealed class GameState
                 state.Haven.ResidentAssignments[resident.Id] = resident.DefaultPlotId;
             }
         }
-
-        return state;
     }
 
     /// <summary>
@@ -275,7 +361,8 @@ public sealed class GameState
         JsonSerializer.Serialize(this, indented ? IndentedJsonOptions : CompactJsonOptions);
 
     /// <summary>
-    /// Deserializes a <see cref="GameState"/> snapshot from JSON and ensures canonical metric keys exist.
+    /// Deserializes a <see cref="GameState"/> snapshot from JSON and ensures canonical metric keys,
+    /// progression state, and normalized 3+3 slot arrays exist.
     /// </summary>
     public static GameState FromJson(string json)
     {
@@ -287,6 +374,11 @@ public sealed class GameState
         GameState? state = JsonSerializer.Deserialize<GameState>(json, CompactJsonOptions)
             ?? throw new JsonException("Deserialized GameState was null.");
 
+        state.Party ??= new PartyState();
+        state.Mentors ??= new MentorProgressState();
+        state.Progression ??= new ProgressionState();
+        state.Progression.EnsureCollectionsNormalized();
+        state.Party.EnsureSlotArraysNormalized();
         state.Mentors.EnsureCanonicalMetrics();
         return state;
     }

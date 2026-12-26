@@ -435,6 +435,15 @@ public static class ComboResolver
             mealAllStatsMult,
             previewPhase1Vent: true);
 
+        if (!state.IsElementalCombosAllowed)
+        {
+            return new RoundInitiativePreview
+            {
+                Ribbon = rawRibbon,
+                ChainBrackets = []
+            };
+        }
+
         var ribbonWithBrackets = rawRibbon.ToList();
         var brackets = new List<ComboBracketPreview>();
 

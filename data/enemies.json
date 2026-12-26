@@ -559,6 +559,17 @@
       "is_roaming": false,
       "base_exp": 0,
       "enemy_ids": ["enemy_practice_golem"]
+    },
+    {
+      "id": "pack_valley_scout",
+      "name": "Alderbrook Ridge Scout",
+      "zone_id": "zone_pastoral_valley",
+      "pack_level": 8,
+      "par_rounds": 3,
+      "is_boss_encounter": false,
+      "is_roaming": false,
+      "base_exp": 130,
+      "enemy_ids": ["enemy_thorn_boar"]
     }
   ]
 }

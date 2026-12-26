@@ -1,96 +1,28 @@
-using System.Text;
 using Dracokith.App;
 using Dracokith.Core.Combat;
 using Dracokith.Core.Data;
 using Dracokith.Core.Dragon;
 using Dracokith.Core.Models;
-using Dracokith.Core.Progression;
 using Godot;
 
 namespace Dracokith.Combat;
 
 /// <summary>
-/// Full 4-Phase reactive Combat HUD for <c>dracokith</c> (1280x720, Keyboard/Mouse + Gamepad focusable):
-/// Top-edge Initiative Ribbon with glowing Chain Brackets, prominent Dragon Strain Gauge (0–100% + Reserved),
-/// Enemy Tactical Strip (Honest Phase Pips, Flat Barrier, Disrupt Meter, Free Scan Azure Rune Insight Pips,
-/// Practice Golem Mode switcher), 6-Hero Party Strip (3 Front + 3 Back w/ 0-cost Swap), Phase 0 Command Deck,
-/// Dedicated Phase-1 Back-Row Reserve Vent selector, scrollable Event Ticker / Exact Math Log, and
-/// Victory/Defeat Summary Banner.
+/// Modular <em>Breath of Fire III &amp; IV</em> 6-state progressive-disclosure Combat HUD orchestrator
+/// (<c>1280×720</c>, Keyboard/Mouse + Gamepad).
+/// Coordinates pooled perimeter chrome widgets (<see cref="CombatTopStripWidget"/>,
+/// <see cref="CombatCommandDeckWidget"/>, <see cref="CombatPartyStripWidget"/>,
+/// <see cref="CombatSubDrawerWidget"/>, <see cref="CombatTacticsDrawerWidget"/>,
+/// <see cref="CombatLogDrawerWidget"/>, <see cref="CombatTargetingOverlayWidget"/>,
+/// <see cref="CombatBattleSummaryWidget"/>) and exposes all 21 binding semantic <c>Control.Name</c>s
+/// plus all 13 live runtime UX telemetry hooks.
 /// </summary>
 public partial class CombatHudController : Control
 {
-    private enum CommandSubMode
-    {
-        Root,
-        Skills,
-        KithArt,
-        Items
-    }
-
-    private sealed partial class EnemyHpPipOverlay : Control
-    {
-        public IReadOnlyList<double> PhasePips { get; set; } = [];
-
-        public override void _Draw()
-        {
-            if (PhasePips.Count == 0 || Size.X <= 4.0f || Size.Y <= 2.0f)
-            {
-                return;
-            }
-
-            for (int i = 0; i < PhasePips.Count; i++)
-            {
-                float ratio = (float)Math.Clamp(PhasePips[i], 0.02, 0.98);
-                float x = Size.X * ratio;
-                DrawLine(new Vector2(x, 0.0f), new Vector2(x, Size.Y), UiThemeFactory.AntiqueGoldBright, 2.0f);
-                Vector2[] diamond =
-                [
-                    new Vector2(x, -2.0f),
-                    new Vector2(x + 4.0f, 3.0f),
-                    new Vector2(x, 8.0f),
-                    new Vector2(x - 4.0f, 3.0f)
-                ];
-                DrawColoredPolygon(diamond, UiThemeFactory.AntiqueGoldBright);
-            }
-        }
-    }
-
-    private sealed partial class StrainTickOverlay : Control
-    {
-        public int ActiveStrain { get; set; }
-        public int ReservedStrain { get; set; }
-
-        public override void _Draw()
-        {
-            if (Size.X <= 4.0f || Size.Y <= 2.0f)
-            {
-                return;
-            }
-
-            // Reserved Strain striped preview band on right edge of current fill
-            if (ReservedStrain > 0 && ActiveStrain > 0)
-            {
-                float availX = Size.X * Math.Clamp((ActiveStrain - ReservedStrain) / 100.0f, 0.0f, 1.0f);
-                float activeX = Size.X * Math.Clamp(ActiveStrain / 100.0f, 0.0f, 1.0f);
-                if (activeX > availX + 1.0f)
-                {
-                    var rect = new Rect2(availX, 2.0f, activeX - availX, Math.Max(2.0f, Size.Y - 4.0f));
-                    DrawRect(rect, new Color(0.98f, 0.95f, 0.72f, 0.55f), filled: true);
-                    DrawRect(rect, UiThemeFactory.AntiqueGoldBright, filled: false, width: 1.5f);
-                }
-            }
-
-            // 50% Overdrive and 80% Feral Brink threshold ticks
-            float x50 = Size.X * 0.50f;
-            float x80 = Size.X * 0.80f;
-            DrawLine(new Vector2(x50, 0.0f), new Vector2(x50, Size.Y), UiThemeFactory.StrainOverdrive, 2.0f);
-            DrawLine(new Vector2(x80, 0.0f), new Vector2(x80, Size.Y), UiThemeFactory.StrainFeral, 2.0f);
-        }
-    }
-
     public event Action<int>? FrontSlotSelected;
     public event Action<int>? EnemyTargetSelected;
     public event Action<int, int>? SlotSwapRequested;
+    public event Action<int>? InlineSwapDirectionRequested;
     public event Action<FormationType>? FormationSwitchRequested;
     public event Action<int>? FreeScanRequested;
     public event Action<int, CombatOrder>? FrontOrderQueued;
@@ -100,81 +32,222 @@ public partial class CombatHudController : Control
     public event Action? OpenAspectLoomRequested;
     public event Action? ExecuteRoundRequested;
     public event Action? ToggleSpeedRequested;
+    public event Action? ChargeToggleRequested;
     public event Action<string>? PracticeGolemModeChanged;
     public event Action? PracticeRetreatRequested;
     public event Action? BattleEndConfirmed;
+    public event Action? UiStateChanged;
+
+    private readonly CombatHudViewModel _vm = new();
+
+    private CombatPeripheralRim _peripheralRim = null!;
+    private CombatTopStripWidget _topStrip = null!;
+    private CombatComboCounterWidget _comboCounter = null!;
+    private CombatTargetingOverlayWidget _targetingLayer = null!;
+    private CombatSubDrawerWidget _subDrawer = null!;
+    private CombatTacticsDrawerWidget _tacticsDrawer = null!;
+    private CombatLogDrawerWidget _logDrawer = null!;
+    private Control _bottomChrome = null!;
+    private CombatCommandDeckWidget _commandDeck = null!;
+    private CombatPartyStripWidget _partyStrip = null!;
+    private PanelContainer _helpFooter = null!;
+    private Label _footerDescLabel = null!;
+    private Label _footerHintLabel = null!;
+    private CombatBattleSummaryWidget _battleSummary = null!;
 
     private bool _uiBuilt;
-    private CommandSubMode _subMode = CommandSubMode.Root;
-    private int _swapSourceSlot = -1;
-    private float _inlineBannerTimer;
-
-    // Top Strip: Initiative Ribbon + Strain Gauge
-    private Label _phaseRoundLabel = null!;
-    private HBoxContainer _ribbonContainer = null!;
-    private Label _chainPreviewSummaryLabel = null!;
-    private ProgressBar _strainBar = null!;
-    private StrainTickOverlay _strainTickOverlay = null!;
-    private Label _strainValueLabel = null!;
-    private Label _strainBandLabel = null!;
-    private Button _speedButton = null!;
-    private Button _mathLogToggleButton = null!;
-
-    // Upper-Left: Enemy Tactical Strip + Practice Golem Bar
-    private VBoxContainer _enemyListContainer = null!;
-    private PanelContainer _golemPanel = null!;
-    private HBoxContainer _golemButtonsRow = null!;
-    private Label _golemTelemetryLabel = null!;
-
-    // Upper-Right: Combo Counter + Event Ticker / Math Log
-    private PanelContainer _comboBannerPanel = null!;
-    private Label _comboBannerLabel = null!;
-    private PanelContainer _inlineBannerPanel = null!;
-    private Label _inlineBannerLabel = null!;
-    private PanelContainer _tickerPanel = null!;
-    private Label _tickerHeaderLabel = null!;
-    private RichTextLabel _tickerRichText = null!;
-
-    // Bottom-Left: 6-Hero Party Strip (3 Front + 3 Back)
-    private VBoxContainer _frontPartyList = null!;
-    private VBoxContainer _backPartyList = null!;
-    private Label _swapModeHintLabel = null!;
-
-    // Bottom-Center: Phase 0 Command Deck
-    private Label _activeHeroHeaderLabel = null!;
-    private HBoxContainer _formationBar = null!;
-    private Button _scanButton = null!;
-    private Button _targetCycleButton = null!;
-    private Button _allyTargetCycleButton = null!;
-    private VBoxContainer _commandContentBox = null!;
-    private Button? _defaultCommandButton;
-    private Button? _subPanelBackButton;
-
-    // Bottom-Right: Dedicated Back-Row Reserve Vent Panel + Execute Round
-    private Label _ventStatusLabel = null!;
-    private VBoxContainer _ventListBox = null!;
-    private Button _clearVentButton = null!;
-    private Button _executeRoundButton = null!;
-
-    // Post-Battle Summary Modal
-    private Control _summaryOverlay = null!;
-    private Label _summaryTitleLabel = null!;
-    private RichTextLabel _summaryBodyRich = null!;
-    private Button _summaryConfirmButton = null!;
-
-    private readonly List<string> _tickerLines = [];
     private CombatState? _lastCombat;
     private GameState? _lastGame;
     private BalanceDatabase? _lastDb;
     private bool _lastIsResolving;
 
+    private CombatSubDrawerMode _activeSubDrawerMode = CombatSubDrawerMode.None;
+    private CombatUiState _inspectReturnState = CombatUiState.CommandRoot;
+    private CombatUiState _targetReturnState = CombatUiState.CommandRoot;
+    private CombatSubDrawerMode _targetReturnDrawerMode = CombatSubDrawerMode.None;
+
+    private CombatOrder? _pendingTargetOrder;
+    private TargetSelectionGroup _pendingTargetGroup = TargetSelectionGroup.None;
+    private string _pendingActionLabel = string.Empty;
+    private CombatOrder? _speculativeHoverOrder;
+
+    private ScanActionResult? _lastInspectResult;
+    private int _inspectEnemyIndex = -1;
+
+    private bool _ventSafeguardActive;
+    private bool _manualReadyPromptActive;
+    private bool _externalModalOpen;
+    private bool _wasBlockedByExternalOverlay;
+    private bool _pointerHoverActive;
+    private string _activeHelpDescription = string.Empty;
+    private string _footerToastMessage = string.Empty;
+    private Color _footerToastColor = UiThemeFactory.AntiqueGoldBright;
+    private float _footerToastTimer;
+
+    // =========================================================================
+    // Public Binding Telemetry & State Contract (M3 / M4 / E2E Probes)
+    // =========================================================================
+
+    public CombatUiState CurrentUiState { get; private set; } = CombatUiState.CommandRoot;
+    public string ActiveTargetName { get; private set; } = string.Empty;
+    public int ActiveHeroPartySlot => SelectedFrontSlot;
+    public bool AutoExecuteRound
+    {
+        get => _vm.AutoExecuteEnabled;
+        set
+        {
+            _vm.AutoExecuteEnabled = value;
+            RefreshIfReady();
+        }
+    }
+
     public int SelectedFrontSlot { get; private set; }
     public int SelectedEnemyIndex { get; private set; }
     public int SelectedAllySlot { get; private set; }
-    public int SwapSourceSlot => _swapSourceSlot;
-    public bool IsExactMathLogVisible { get; private set; }
-    public bool IsSummaryVisible => _uiBuilt && _summaryOverlay.Visible;
+    public int SwapSourceSlot => -1;
+    public bool IsSummaryVisible => _uiBuilt && _battleSummary.IsSummaryOpen;
+    public bool IsLogDrawerOpen => _uiBuilt && _logDrawer.IsOpen;
+    public bool IsPointerHoverActive => _pointerHoverActive;
+    public bool IsVentSafeguardActive => _ventSafeguardActive;
+    public bool IsManualReadyPromptActive => _manualReadyPromptActive;
+    public TargetSelectionGroup PendingTargetGroup => _pendingTargetGroup;
+    public CombatSubDrawerMode ActiveSubDrawerMode => _activeSubDrawerMode;
+    public InputDeviceMode LastInputDevice => _vm.DeviceMode;
     public RoundInitiativePreview? LastInitiativePreview { get; private set; }
+
+    public int CountVisiblePrimaryCommandButtons()
+    {
+        if (!_uiBuilt || !_commandDeck.IsVisibleInTree() || _commandDeck.IsSafeguardActive)
+        {
+            return 0;
+        }
+
+        int count = 0;
+        IReadOnlyList<Button> buttons = _commandDeck.PrimaryCommandButtons;
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            Button btn = buttons[i];
+            if (GodotObject.IsInstanceValid(btn) && !btn.IsQueuedForDeletion() && btn.IsVisibleInTree())
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    public int CountVisibleInteractiveButtons() =>
+        _uiBuilt ? CountVisibleBaseButtonsRecursive(this) : 0;
+
+    public double ComputeOccludedScreenRatio()
+    {
+        if (!_uiBuilt || !IsVisibleInTree())
+        {
+            return 0.0;
+        }
+
+        Vector2 vp = GetEffectiveViewportSize();
+        double vpArea = (double)vp.X * vp.Y;
+        if (vpArea <= 1.0)
+        {
+            return 0.0;
+        }
+
+        var viewportRect = new Rect2(Vector2.Zero, vp);
+        var rects = new List<Rect2>(24);
+        CollectVisiblePaintedRects(this, viewportRect, vp, rects);
+        double unionArea = ComputeRectUnionArea(rects);
+        return Math.Clamp(unionArea / vpArea, 0.0, 1.0);
+    }
+
+    public double GetTopChromeHeight()
+    {
+        if (!_uiBuilt || !_topStrip.IsVisibleInTree())
+        {
+            return 0.0;
+        }
+
+        Vector2 vp = GetEffectiveViewportSize();
+        var viewportRect = new Rect2(Vector2.Zero, vp);
+        var rects = new List<Rect2>(8);
+        CollectVisiblePaintedRects(_topStrip, viewportRect, vp, rects);
+
+        float maxBottom = 0.0f;
+        for (int i = 0; i < rects.Count; i++)
+        {
+            maxBottom = Math.Max(maxBottom, rects[i].End.Y);
+        }
+
+        if (maxBottom > 0.0f)
+        {
+            return maxBottom;
+        }
+
+        return GetEffectiveControlRect(_topStrip, vp).End.Y;
+    }
+
+    public double GetBottomChromeHeight()
+    {
+        if (!_uiBuilt || !_bottomChrome.IsVisibleInTree())
+        {
+            return 0.0;
+        }
+
+        Vector2 vp = GetEffectiveViewportSize();
+        var viewportRect = new Rect2(Vector2.Zero, vp);
+        var rects = new List<Rect2>(12);
+        CollectVisiblePaintedRects(_bottomChrome, viewportRect, vp, rects);
+        if (rects.Count == 0)
+        {
+            return 0.0;
+        }
+
+        float minTop = vp.Y;
+        for (int i = 0; i < rects.Count; i++)
+        {
+            minTop = Math.Min(minTop, rects[i].Position.Y);
+        }
+
+        return Math.Clamp(vp.Y - minTop, 0.0f, vp.Y);
+    }
+
+    public bool HasPermanentSidebars()
+    {
+        if (!_uiBuilt || CurrentUiState != CombatUiState.CommandRoot)
+        {
+            return false;
+        }
+
+        Vector2 vp = GetEffectiveViewportSize();
+        var viewportRect = new Rect2(Vector2.Zero, vp);
+        var rects = new List<Rect2>(24);
+        CollectVisiblePaintedRects(this, viewportRect, vp, rects);
+        for (int i = 0; i < rects.Count; i++)
+        {
+            Rect2 r = rects[i];
+            if (r.Position.Y < (vp.Y - 180.0f) && r.End.Y > 64.0f && r.Size.Y > 140.0f)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public bool IsBackRowVisible() => _uiBuilt && _partyStrip.IsBackRowVisible;
+
+    public bool IsReserveVentPillVisible() =>
+        _uiBuilt && GodotObject.IsInstanceValid(_partyStrip.VentPillButton) && _partyStrip.VentPillButton.IsVisibleInTree();
+
+    public bool IsStrainPillVisible() =>
+        _uiBuilt && GodotObject.IsInstanceValid(_topStrip.StrainPillPanel) && _topStrip.StrainPillPanel.IsVisibleInTree();
+
+    public bool IsDragonCommandVisible() =>
+        _uiBuilt && GodotObject.IsInstanceValid(_commandDeck.DragonButton) && _commandDeck.DragonButton.IsVisibleInTree();
+
+    // =========================================================================
+    // Lifecycle
+    // =========================================================================
 
     public override void _Ready()
     {
@@ -183,83 +256,253 @@ public partial class CombatHudController : Control
 
     public override void _Process(double delta)
     {
-        if (_inlineBannerTimer > 0.0f)
+        float dt = (float)delta;
+
+        if (_footerToastTimer > 0.0f)
         {
-            _inlineBannerTimer -= (float)delta;
-            if (_inlineBannerTimer <= 0.0f && _uiBuilt)
+            _footerToastTimer -= dt;
+            if (_footerToastTimer <= 0.0f)
             {
-                _inlineBannerPanel.Visible = false;
+                _footerToastMessage = string.Empty;
+                UpdateFooterDisplay();
+            }
+        }
+
+        if (_uiBuilt)
+        {
+            bool blocked = IsExternalOverlayOpen();
+            if (blocked)
+            {
+                if (!_wasBlockedByExternalOverlay)
+                {
+                    _wasBlockedByExternalOverlay = true;
+                    ApplyInteractiveFocusActive(false);
+                }
+            }
+            else if (_wasBlockedByExternalOverlay)
+            {
+                _wasBlockedByExternalOverlay = false;
+                ApplyInteractiveFocusActive(true);
+                if (!_lastIsResolving && IsVisibleInTree())
+                {
+                    Control? owner = GetViewport()?.GuiGetFocusOwner();
+                    bool focusLost = owner is null ||
+                                     !GodotObject.IsInstanceValid(owner) ||
+                                     owner.IsQueuedForDeletion() ||
+                                     !owner.IsVisibleInTree();
+                    if (focusLost)
+                    {
+                        GrabDefaultCommandFocus();
+                    }
+                }
             }
         }
     }
 
-    /// <summary>
-    /// Selects a Front-Row hero slot [0..2] for command entry and resets command sub-menus.
-    /// </summary>
-    public void SelectFrontSlot(int slotIndex)
+    // =========================================================================
+    // FSM Transitions & Public Driving Methods (Called by Arena Controller)
+    // =========================================================================
+
+    public void ResetForNewEncounter()
+    {
+        BuildUi();
+        CurrentUiState = CombatUiState.CommandRoot;
+        _activeSubDrawerMode = CombatSubDrawerMode.None;
+        _pendingTargetOrder = null;
+        _pendingTargetGroup = TargetSelectionGroup.None;
+        _pendingActionLabel = string.Empty;
+        _speculativeHoverOrder = null;
+        _lastInspectResult = null;
+        _inspectEnemyIndex = -1;
+        _ventSafeguardActive = false;
+        _manualReadyPromptActive = false;
+        _externalModalOpen = false;
+        _wasBlockedByExternalOverlay = false;
+        _pointerHoverActive = false;
+        _footerToastTimer = 0.0f;
+        _footerToastMessage = string.Empty;
+        _vm.IsChargeActive = false;
+        SelectedFrontSlot = 0;
+        SelectedEnemyIndex = 0;
+        SelectedAllySlot = 0;
+        ActiveTargetName = string.Empty;
+
+        _subDrawer.SetPointerHoverEnabled(false);
+        _subDrawer.Close();
+        _tacticsDrawer.Close();
+        _partyStrip.ResetHoverState();
+        _logDrawer.SetOpen(false, null, null);
+        _logDrawer.Clear();
+        _targetingLayer.HideAll();
+        _comboCounter.HideCombo();
+        _topStrip.HideActionBanner();
+        _battleSummary.HideSummary();
+    }
+
+    public void SetPointerHoverActive(bool pointerActive, InputDeviceMode deviceMode)
+    {
+        bool deviceChanged = _vm.DeviceMode != deviceMode;
+        _pointerHoverActive = pointerActive;
+        _vm.DeviceMode = deviceMode;
+        if (_uiBuilt)
+        {
+            _subDrawer.SetPointerHoverEnabled(pointerActive);
+            if (deviceChanged)
+            {
+                RefreshIfReady();
+            }
+        }
+    }
+
+    public void SetChargeActive(bool isChargeActive)
+    {
+        _vm.IsChargeActive = isChargeActive;
+        if (_uiBuilt && CurrentUiState == CombatUiState.CommandSubDrawer && _activeSubDrawerMode == CombatSubDrawerMode.Tactics)
+        {
+            RefreshIfReady();
+        }
+    }
+
+    public void SetExternalModalOpen(bool isOpen)
+    {
+        _externalModalOpen = isOpen;
+        bool blocked = IsExternalOverlayOpen();
+        _wasBlockedByExternalOverlay = blocked;
+        ApplyInteractiveFocusActive(!blocked);
+    }
+
+    public void SetReserveVentSafeguardPrompt(bool active, bool manualReadyOnly = false)
+    {
+        _ventSafeguardActive = active;
+        _manualReadyPromptActive = !active && manualReadyOnly;
+        if (active || manualReadyOnly)
+        {
+            _activeSubDrawerMode = CombatSubDrawerMode.None;
+            _pendingTargetOrder = null;
+            _pendingTargetGroup = TargetSelectionGroup.None;
+            _speculativeHoverOrder = null;
+            _subDrawer.Close();
+            _tacticsDrawer.Close();
+            _targetingLayer.HideAll();
+            SetUiState(CombatUiState.CommandRoot);
+        }
+
+        RefreshIfReady();
+        if ((active || manualReadyOnly) && !IsExternalOverlayOpen())
+        {
+            _commandDeck.GrabPrimaryFocus(preserveCurrentIfValid: false);
+        }
+    }
+
+    public void EnterExecutingState(CombatState combat, GameState game, BalanceDatabase db)
+    {
+        BuildUi();
+        _ventSafeguardActive = false;
+        _manualReadyPromptActive = false;
+        _pendingTargetOrder = null;
+        _pendingTargetGroup = TargetSelectionGroup.None;
+        _speculativeHoverOrder = null;
+        _activeSubDrawerMode = CombatSubDrawerMode.None;
+
+        _subDrawer.Close();
+        _tacticsDrawer.Close();
+        _targetingLayer.HideAll();
+        _comboCounter.HideCombo();
+
+        SetUiState(CombatUiState.Executing);
+        RefreshAll(combat, game, db, isResolvingRound: true);
+    }
+
+    public void EnterCommandRootState(bool preserveFocusButton = false, bool restoreReadyPromptIfAllQueued = false)
+    {
+        _activeSubDrawerMode = CombatSubDrawerMode.None;
+        _pendingTargetOrder = null;
+        _pendingTargetGroup = TargetSelectionGroup.None;
+        _speculativeHoverOrder = null;
+
+        _subDrawer.Close();
+        _tacticsDrawer.Close();
+        _targetingLayer.HideAll();
+
+        if (restoreReadyPromptIfAllQueued &&
+            _lastCombat is not null &&
+            _lastGame is not null &&
+            _lastDb is not null &&
+            !_lastIsResolving &&
+            _lastCombat.Outcome == CombatOutcome.Ongoing)
+        {
+            _vm.Update(_lastCombat, _lastGame, _lastDb, SelectedFrontSlot);
+            if (_vm.LivingFrontSlots.Count > 0 && !HasAnyUnqueuedLivingFrontHero(_lastCombat))
+            {
+                bool canSafeguard = AutoExecuteRound && _vm.HasEligibleUnqueuedReserveVent;
+                _ventSafeguardActive = canSafeguard;
+                _manualReadyPromptActive = !canSafeguard;
+                preserveFocusButton = false;
+            }
+        }
+
+        SetUiState(CombatUiState.CommandRoot);
+        RefreshIfReady();
+        if (!IsExternalOverlayOpen())
+        {
+            _commandDeck.GrabPrimaryFocus(preserveCurrentIfValid: preserveFocusButton);
+        }
+    }
+
+    public void SelectFrontSlot(int slotIndex, bool resetToRoot = true)
     {
         SelectedFrontSlot = Math.Clamp(slotIndex, 0, 2);
-        _subMode = CommandSubMode.Root;
+        _ventSafeguardActive = false;
+        _manualReadyPromptActive = false;
+        _speculativeHoverOrder = null;
         FrontSlotSelected?.Invoke(SelectedFrontSlot);
-        if (_lastCombat is not null && _lastGame is not null && _lastDb is not null)
+
+        if (resetToRoot)
         {
-            RefreshAll(_lastCombat, _lastGame, _lastDb, _lastIsResolving);
-            GrabDefaultCommandFocus();
+            EnterCommandRootState(preserveFocusButton: false);
+        }
+        else
+        {
+            RefreshIfReady();
         }
     }
 
-    /// <summary>
-    /// Selects an enemy target index.
-    /// </summary>
+    public void RequestClearFrontOrder(int frontSlot)
+    {
+        FrontOrderCleared?.Invoke(frontSlot);
+    }
+
     public void SelectEnemyTarget(int enemyIndex)
     {
-        if (_lastCombat is not null && enemyIndex >= 0 && enemyIndex < _lastCombat.Enemies.Count)
+        if (_lastCombat is null || enemyIndex < 0 || enemyIndex >= _lastCombat.Enemies.Count)
         {
-            SelectedEnemyIndex = enemyIndex;
-            EnemyTargetSelected?.Invoke(SelectedEnemyIndex);
-            if (_lastGame is not null && _lastDb is not null)
-            {
-                RefreshAll(_lastCombat, _lastGame, _lastDb, _lastIsResolving);
-            }
+            return;
         }
+
+        SelectedEnemyIndex = enemyIndex;
+        UpdateActiveTargetName(_lastCombat);
+        UpdateFooterDisplay();
+        EnemyTargetSelected?.Invoke(SelectedEnemyIndex);
     }
 
-    /// <summary>
-    /// Cancels any active swap selection or sub-menu and returns to the primary command deck.
-    /// Returns true if a transient mode was cancelled.
-    /// </summary>
-    public bool TryCancelSubMode()
+    public void SelectAllyTarget(int allySlot)
     {
-        if (_swapSourceSlot >= 0)
+        if (_lastCombat is null || allySlot < 0 || allySlot > 5)
         {
-            _swapSourceSlot = -1;
-            if (_lastCombat is not null && _lastGame is not null && _lastDb is not null)
-            {
-                RefreshAll(_lastCombat, _lastGame, _lastDb, _lastIsResolving);
-                GrabDefaultCommandFocus();
-            }
-
-            return true;
+            return;
         }
 
-        if (_subMode != CommandSubMode.Root)
+        CombatantState? ally = FormationRules.GetHeroAtSlot(_lastCombat, allySlot);
+        if (ally is null || !ally.IsAlive || ally.IsMerged)
         {
-            _subMode = CommandSubMode.Root;
-            if (_lastCombat is not null && _lastGame is not null && _lastDb is not null)
-            {
-                RefreshAll(_lastCombat, _lastGame, _lastDb, _lastIsResolving);
-                GrabDefaultCommandFocus();
-            }
-
-            return true;
+            return;
         }
 
-        return false;
+        SelectedAllySlot = allySlot;
+        UpdateActiveTargetName(_lastCombat);
+        RefreshIfReady();
     }
 
-    /// <summary>
-    /// Advances <see cref="SelectedFrontSlot"/> to the next living, unmerged Front-Row hero lacking a queued order.
-    /// </summary>
     public void AdvanceToNextUnqueuedFrontSlot(CombatState combat)
     {
         for (int offset = 1; offset <= 3; offset++)
@@ -269,51 +512,542 @@ public partial class CombatHudController : Control
             if (h is not null && h.IsAlive && !h.IsMerged && combat.QueuedFrontOrders[slot] is null)
             {
                 SelectedFrontSlot = slot;
-                _subMode = CommandSubMode.Root;
+                _activeSubDrawerMode = CombatSubDrawerMode.None;
+                _pendingTargetOrder = null;
+                _pendingTargetGroup = TargetSelectionGroup.None;
+                _speculativeHoverOrder = null;
                 FrontSlotSelected?.Invoke(SelectedFrontSlot);
                 return;
             }
         }
 
-        _subMode = CommandSubMode.Root;
+        _activeSubDrawerMode = CombatSubDrawerMode.None;
+        _pendingTargetOrder = null;
+        _pendingTargetGroup = TargetSelectionGroup.None;
+        _speculativeHoverOrder = null;
     }
 
-    public void GrabDefaultCommandFocus()
+    public void OpenSubDrawer(CombatSubDrawerMode mode, bool preserveTab = false)
+    {
+        if (_lastCombat is null || _lastGame is null || _lastDb is null || _lastIsResolving)
+        {
+            return;
+        }
+
+        if (mode == CombatSubDrawerMode.ReserveVent && !_vm.ShowReserveVentPill)
+        {
+            if (_vm.CanUseReserveVents && _vm.MinAvailableVentCost < int.MaxValue)
+            {
+                ShowFooterToast($"Need at least {_vm.MinAvailableVentCost}% available Strain for a Reserve Vent.", UiThemeFactory.StrainOverdrive);
+            }
+            return;
+        }
+
+        _ventSafeguardActive = false;
+        _manualReadyPromptActive = false;
+        _activeSubDrawerMode = mode;
+        _targetingLayer.HideAll();
+
+        SetUiState(CombatUiState.CommandSubDrawer);
+        _vm.Update(_lastCombat, _lastGame, _lastDb, SelectedFrontSlot);
+
+        if (mode == CombatSubDrawerMode.Tactics)
+        {
+            _subDrawer.Close();
+            _tacticsDrawer.Open(_lastCombat, _lastGame, _vm, IsLogDrawerOpen);
+        }
+        else
+        {
+            _tacticsDrawer.Close();
+            _subDrawer.Open(mode, _lastCombat, _lastGame, _lastDb, _vm, preserveTab);
+        }
+
+        RefreshChromeOnly();
+    }
+
+    public void ToggleTacticsDrawer()
+    {
+        if (CurrentUiState == CombatUiState.CommandSubDrawer && _activeSubDrawerMode == CombatSubDrawerMode.Tactics)
+        {
+            ProceduralAudioEngine.Instance?.PlayUiCancel();
+            EnterCommandRootState(preserveFocusButton: true, restoreReadyPromptIfAllQueued: true);
+        }
+        else if (CurrentUiState is CombatUiState.CommandRoot or CombatUiState.CommandSubDrawer)
+        {
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            OpenSubDrawer(CombatSubDrawerMode.Tactics);
+        }
+    }
+
+    public void ToggleLogDrawer()
     {
         if (!_uiBuilt)
         {
             return;
         }
 
-        if (_summaryOverlay.Visible && GodotObject.IsInstanceValid(_summaryConfirmButton))
-        {
-            _summaryConfirmButton.GrabFocus();
-            return;
-        }
+        bool nextOpen = !_logDrawer.IsOpen;
+        _logDrawer.SetOpen(nextOpen, _lastCombat, _lastGame);
+        ProceduralAudioEngine.Instance?.PlayUiMove();
+        RefreshChromeOnly();
+    }
 
-        if (_defaultCommandButton is not null &&
-            GodotObject.IsInstanceValid(_defaultCommandButton) &&
-            !_defaultCommandButton.IsQueuedForDeletion() &&
-            !_defaultCommandButton.Disabled)
+    public void CloseLogDrawer()
+    {
+        if (_uiBuilt && _logDrawer.IsOpen)
         {
-            _defaultCommandButton.GrabFocus();
-        }
-        else if (_subPanelBackButton is not null &&
-                 GodotObject.IsInstanceValid(_subPanelBackButton) &&
-                 !_subPanelBackButton.IsQueuedForDeletion() &&
-                 !_subPanelBackButton.Disabled)
-        {
-            _subPanelBackButton.GrabFocus();
-        }
-        else if (GodotObject.IsInstanceValid(_executeRoundButton) && !_executeRoundButton.Disabled)
-        {
-            _executeRoundButton.GrabFocus();
+            _logDrawer.SetOpen(false, _lastCombat, _lastGame);
+            RefreshChromeOnly();
         }
     }
 
-    /// <summary>
-    /// Completely refreshes every panel of the Combat HUD from live <see cref="CombatState"/> and <see cref="GameState"/>.
-    /// </summary>
+    public void ShowQuickInspectResult(ScanActionResult scan, int enemyIndex, ActorScreenProjection projection, Vector2 clampedPopoverPos)
+    {
+        if (_lastCombat is null || _lastGame is null || _lastDb is null)
+        {
+            return;
+        }
+
+        if (CurrentUiState != CombatUiState.QuickInspect)
+        {
+            _inspectReturnState = CurrentUiState is CombatUiState.TargetSelect ? CombatUiState.TargetSelect : CombatUiState.CommandRoot;
+        }
+
+        _inspectEnemyIndex = Math.Clamp(enemyIndex, 0, Math.Max(0, _lastCombat.Enemies.Count - 1));
+        SelectedEnemyIndex = _inspectEnemyIndex;
+        _lastInspectResult = scan;
+        ActiveTargetName = scan.EnemyName;
+
+        _subDrawer.Close();
+        _tacticsDrawer.Close();
+        SetUiState(CombatUiState.QuickInspect);
+        _vm.Update(_lastCombat, _lastGame, _lastDb, SelectedFrontSlot);
+
+        CombatantState enemy = _lastCombat.Enemies[_inspectEnemyIndex];
+        _targetingLayer.ShowQuickInspect(scan, enemy, projection, clampedPopoverPos, _vm.LivingEnemyIndices.Count, _vm.DeviceMode, _lastDb);
+        RefreshChromeOnly();
+    }
+
+    public void CloseQuickInspect()
+    {
+        if (CurrentUiState != CombatUiState.QuickInspect)
+        {
+            return;
+        }
+
+        _lastInspectResult = null;
+        _inspectEnemyIndex = -1;
+        _targetingLayer.HideAll();
+
+        if (_inspectReturnState == CombatUiState.TargetSelect && _pendingTargetOrder is not null)
+        {
+            SetUiState(CombatUiState.TargetSelect);
+            RefreshIfReady();
+        }
+        else
+        {
+            EnterCommandRootState(preserveFocusButton: true, restoreReadyPromptIfAllQueued: true);
+        }
+    }
+
+    public bool TryCancelSubMode()
+    {
+        if (_uiBuilt && _logDrawer.IsOpen)
+        {
+            CloseLogDrawer();
+            return true;
+        }
+
+        if (CurrentUiState == CombatUiState.QuickInspect)
+        {
+            CloseQuickInspect();
+            return true;
+        }
+
+        if (CurrentUiState == CombatUiState.TargetSelect)
+        {
+            _targetingLayer.HideAll();
+            _pendingTargetOrder = null;
+            _pendingTargetGroup = TargetSelectionGroup.None;
+            if (_targetReturnState == CombatUiState.CommandSubDrawer && _targetReturnDrawerMode != CombatSubDrawerMode.None)
+            {
+                OpenSubDrawer(_targetReturnDrawerMode, preserveTab: true);
+            }
+            else
+            {
+                EnterCommandRootState(preserveFocusButton: true);
+            }
+            return true;
+        }
+
+        if (CurrentUiState == CombatUiState.CommandSubDrawer)
+        {
+            EnterCommandRootState(preserveFocusButton: true, restoreReadyPromptIfAllQueued: true);
+            return true;
+        }
+
+        return false;
+    }
+
+    public void MoveCommandRootFocus(int delta)
+    {
+        if (_uiBuilt && CurrentUiState == CombatUiState.CommandRoot && !IsExternalOverlayOpen())
+        {
+            _commandDeck.SetFocusActive(true);
+            _commandDeck.MoveVerticalFocus(delta);
+        }
+    }
+
+    public void MoveActiveDrawerFocus(int delta)
+    {
+        if (!_uiBuilt || CurrentUiState != CombatUiState.CommandSubDrawer || IsExternalOverlayOpen())
+        {
+            return;
+        }
+
+        if (_activeSubDrawerMode == CombatSubDrawerMode.Tactics)
+        {
+            _tacticsDrawer.SetFocusActive(true);
+            _tacticsDrawer.MoveFocus(delta);
+        }
+        else
+        {
+            _subDrawer.SetRowsFocusActive(true);
+            _subDrawer.MoveRowFocus(delta);
+        }
+    }
+
+    public bool TrySwitchSkillDrawerTab(int delta)
+    {
+        if (!_uiBuilt || CurrentUiState != CombatUiState.CommandSubDrawer ||
+            _activeSubDrawerMode != CombatSubDrawerMode.Skills ||
+            _lastCombat is null || _lastGame is null || _lastDb is null)
+        {
+            return false;
+        }
+
+        if (_subDrawer.TrySwitchTab(delta, _lastCombat, _lastGame, _lastDb, _vm))
+        {
+            RefreshChromeOnly();
+            return true;
+        }
+
+        return false;
+    }
+
+    public void CycleTargetSelection(int delta)
+    {
+        if (_lastCombat is null || CurrentUiState != CombatUiState.TargetSelect)
+        {
+            return;
+        }
+
+        if (_pendingTargetGroup == TargetSelectionGroup.SingleEnemy)
+        {
+            if (_vm.LivingEnemyIndices.Count <= 1)
+            {
+                return;
+            }
+
+            int pos = _vm.LivingEnemyIndices.IndexOf(SelectedEnemyIndex);
+            int nextPos = pos < 0 ? 0 : ((pos + delta) % _vm.LivingEnemyIndices.Count + _vm.LivingEnemyIndices.Count) % _vm.LivingEnemyIndices.Count;
+            SelectedEnemyIndex = _vm.LivingEnemyIndices[nextPos];
+            UpdateActiveTargetName(_lastCombat);
+            UpdateFooterDisplay();
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            EnemyTargetSelected?.Invoke(SelectedEnemyIndex);
+        }
+        else if (_pendingTargetGroup == TargetSelectionGroup.SingleAlly)
+        {
+            var aliveAllies = GetLivingUnmergedAllySlots(_lastCombat);
+            if (aliveAllies.Count <= 1)
+            {
+                return;
+            }
+
+            int pos = aliveAllies.IndexOf(SelectedAllySlot);
+            int nextPos = pos < 0 ? 0 : ((pos + delta) % aliveAllies.Count + aliveAllies.Count) % aliveAllies.Count;
+            SelectedAllySlot = aliveAllies[nextPos];
+            UpdateActiveTargetName(_lastCombat);
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            RefreshIfReady();
+        }
+    }
+
+    public void ConfirmActiveTarget()
+    {
+        if (_lastCombat is null || CurrentUiState != CombatUiState.TargetSelect || _pendingTargetOrder is null)
+        {
+            return;
+        }
+
+        CombatOrder order = _pendingTargetOrder;
+        if (_pendingTargetGroup == TargetSelectionGroup.SingleEnemy)
+        {
+            order.TargetIndex = SelectedEnemyIndex;
+            order.TargetId = SelectedEnemyIndex >= 0 && SelectedEnemyIndex < _lastCombat.Enemies.Count
+                ? _lastCombat.Enemies[SelectedEnemyIndex].Id
+                : null;
+        }
+        else if (_pendingTargetGroup == TargetSelectionGroup.SingleAlly)
+        {
+            CombatantState? ally = FormationRules.GetHeroAtSlot(_lastCombat, SelectedAllySlot);
+            order.TargetIndex = SelectedAllySlot;
+            order.TargetId = ally?.Id;
+        }
+        else if (_pendingTargetGroup == TargetSelectionGroup.Self)
+        {
+            CombatantState? self = FormationRules.GetHeroAtSlot(_lastCombat, SelectedFrontSlot);
+            order.TargetIndex = SelectedFrontSlot;
+            order.TargetId = self?.Id;
+        }
+
+        _pendingTargetOrder = null;
+        _pendingTargetGroup = TargetSelectionGroup.None;
+        _targetingLayer.HideAll();
+        ProceduralAudioEngine.Instance?.PlayUiConfirm();
+        FrontOrderQueued?.Invoke(SelectedFrontSlot, order);
+    }
+
+    public void ConfirmPickedEnemyTarget(int enemyIndex)
+    {
+        if (CurrentUiState != CombatUiState.TargetSelect)
+        {
+            return;
+        }
+
+        if (_pendingTargetGroup is TargetSelectionGroup.SingleEnemy or TargetSelectionGroup.AllEnemies)
+        {
+            if (_pendingTargetGroup == TargetSelectionGroup.SingleEnemy)
+            {
+                if (_lastCombat is null ||
+                    enemyIndex < 0 ||
+                    enemyIndex >= _lastCombat.Enemies.Count ||
+                    !_lastCombat.Enemies[enemyIndex].IsAlive)
+                {
+                    ProceduralAudioEngine.Instance?.PlayUiCancel();
+                    return;
+                }
+
+                SelectEnemyTarget(enemyIndex);
+            }
+
+            ConfirmActiveTarget();
+        }
+    }
+
+    public void ConfirmPickedAllyTarget(int allySlot)
+    {
+        if (CurrentUiState != CombatUiState.TargetSelect)
+        {
+            return;
+        }
+
+        if (_pendingTargetGroup is TargetSelectionGroup.SingleAlly or TargetSelectionGroup.FrontAllies or TargetSelectionGroup.AllAllies or TargetSelectionGroup.Self)
+        {
+            if (_pendingTargetGroup == TargetSelectionGroup.SingleAlly)
+            {
+                CombatantState? ally = _lastCombat is not null
+                    ? FormationRules.GetHeroAtSlot(_lastCombat, allySlot)
+                    : null;
+                if (ally is null || !ally.IsAlive || ally.IsMerged)
+                {
+                    ProceduralAudioEngine.Instance?.PlayUiCancel();
+                    return;
+                }
+
+                SelectAllyTarget(allySlot);
+            }
+
+            ConfirmActiveTarget();
+        }
+    }
+
+    public void UpdateTargetOverlayProjections(
+        Func<int, ActorScreenProjection> projectEnemy,
+        Func<int, ActorScreenProjection> projectHeroSlot,
+        Func<Vector2, Vector2, Vector2> clampPopover)
+    {
+        if (!_uiBuilt || _lastCombat is null || _lastGame is null || _lastDb is null)
+        {
+            return;
+        }
+
+        if (CurrentUiState == CombatUiState.QuickInspect && _lastInspectResult is not null &&
+            _inspectEnemyIndex >= 0 && _inspectEnemyIndex < _lastCombat.Enemies.Count)
+        {
+            ActorScreenProjection proj = projectEnemy(_inspectEnemyIndex);
+            Vector2 popSize = _targetingLayer.GetInspectPopoverSize();
+            Vector2 desired = proj.IsValid
+                ? new Vector2(proj.ScreenBounds.End.X + 18.0f, proj.Center.Y - (popSize.Y * 0.5f))
+                : new Vector2(420.0f, 120.0f);
+            Vector2 clamped = clampPopover(desired, popSize);
+            _targetingLayer.ShowQuickInspect(
+                _lastInspectResult,
+                _lastCombat.Enemies[_inspectEnemyIndex],
+                proj,
+                clamped,
+                _vm.LivingEnemyIndices.Count,
+                _vm.DeviceMode,
+                _lastDb);
+            return;
+        }
+
+        if (CurrentUiState != CombatUiState.TargetSelect)
+        {
+            return;
+        }
+
+        var projections = new List<ActorScreenProjection>(6);
+        ActorScreenProjection anchor = default;
+        CombatantState? focusedEnemy = null;
+        CombatantState? focusedAlly = null;
+        bool isAoE = false;
+        bool isAllyGroup = false;
+
+        switch (_pendingTargetGroup)
+        {
+            case TargetSelectionGroup.SingleEnemy:
+                if (SelectedEnemyIndex >= 0 && SelectedEnemyIndex < _lastCombat.Enemies.Count)
+                {
+                    focusedEnemy = _lastCombat.Enemies[SelectedEnemyIndex];
+                    anchor = projectEnemy(SelectedEnemyIndex);
+                    if (anchor.IsValid) projections.Add(anchor);
+                }
+                break;
+
+            case TargetSelectionGroup.AllEnemies:
+                isAoE = true;
+                for (int i = 0; i < _lastCombat.Enemies.Count; i++)
+                {
+                    if (_lastCombat.Enemies[i].IsAlive)
+                    {
+                        ActorScreenProjection p = projectEnemy(i);
+                        if (p.IsValid)
+                        {
+                            projections.Add(p);
+                            if (!anchor.IsValid) anchor = p;
+                        }
+                    }
+                }
+                break;
+
+            case TargetSelectionGroup.SingleAlly:
+                isAllyGroup = true;
+                focusedAlly = FormationRules.GetHeroAtSlot(_lastCombat, SelectedAllySlot);
+                anchor = projectHeroSlot(SelectedAllySlot);
+                if (anchor.IsValid) projections.Add(anchor);
+                break;
+
+            case TargetSelectionGroup.FrontAllies:
+                isAoE = true;
+                isAllyGroup = true;
+                for (int s = 0; s < 3; s++)
+                {
+                    CombatantState? fh = FormationRules.GetHeroAtSlot(_lastCombat, s);
+                    if (fh is not null && fh.IsAlive && !fh.IsMerged)
+                    {
+                        ActorScreenProjection p = projectHeroSlot(s);
+                        if (p.IsValid)
+                        {
+                            projections.Add(p);
+                            if (!anchor.IsValid) anchor = p;
+                        }
+                    }
+                }
+                break;
+
+            case TargetSelectionGroup.AllAllies:
+                isAoE = true;
+                isAllyGroup = true;
+                for (int s = 0; s < 6; s++)
+                {
+                    CombatantState? h = FormationRules.GetHeroAtSlot(_lastCombat, s);
+                    if (h is not null && h.IsAlive && !h.IsMerged)
+                    {
+                        ActorScreenProjection p = projectHeroSlot(s);
+                        if (p.IsValid)
+                        {
+                            projections.Add(p);
+                            if (!anchor.IsValid) anchor = p;
+                        }
+                    }
+                }
+                break;
+
+            case TargetSelectionGroup.Self:
+                isAllyGroup = true;
+                focusedAlly = FormationRules.GetHeroAtSlot(_lastCombat, SelectedFrontSlot);
+                anchor = projectHeroSlot(SelectedFrontSlot);
+                if (anchor.IsValid) projections.Add(anchor);
+                break;
+        }
+
+        Vector2 npSize = _targetingLayer.GetNameplateSize();
+        Vector2 desiredNp = anchor.IsValid
+            ? new Vector2(anchor.Center.X - (npSize.X * 0.5f), anchor.ScreenBounds.Position.Y - npSize.Y - 26.0f)
+            : new Vector2(492.0f, 96.0f);
+        if (desiredNp.Y < 58.0f && anchor.IsValid)
+        {
+            desiredNp = new Vector2(anchor.ScreenBounds.End.X + 16.0f, anchor.Center.Y - (npSize.Y * 0.5f));
+        }
+
+        Vector2 clampedNp = clampPopover(desiredNp, npSize);
+        _targetingLayer.ShowTargetSelection(
+            projections,
+            anchor,
+            clampedNp,
+            _pendingActionLabel,
+            focusedEnemy,
+            focusedAlly,
+            isAoE,
+            isAllyGroup,
+            _lastGame,
+            _lastDb);
+    }
+
+    public Vector2 GetInspectPopoverSize() => _uiBuilt ? _targetingLayer.GetInspectPopoverSize() : new Vector2(432.0f, 292.0f);
+
+    public void GrabDefaultCommandFocus()
+    {
+        if (!_uiBuilt || IsExternalOverlayOpen())
+        {
+            return;
+        }
+
+        ApplyInteractiveFocusActive(true);
+
+        if (CurrentUiState == CombatUiState.BattleSummary)
+        {
+            _battleSummary.GrabContinueFocus();
+            return;
+        }
+
+        if (CurrentUiState == CombatUiState.CommandRoot)
+        {
+            _commandDeck.GrabPrimaryFocus(preserveCurrentIfValid: false);
+        }
+        else if (CurrentUiState == CombatUiState.CommandSubDrawer)
+        {
+            if (_activeSubDrawerMode == CombatSubDrawerMode.Tactics)
+            {
+                Control? owner = GetViewport()?.GuiGetFocusOwner();
+                if (owner is null || !GodotObject.IsInstanceValid(owner) || !owner.IsVisibleInTree() || !_tacticsDrawer.IsAncestorOf(owner))
+                {
+                    _tacticsDrawer.MoveFocus(0);
+                }
+            }
+            else if (_activeSubDrawerMode != CombatSubDrawerMode.None)
+            {
+                _subDrawer.GrabFirstRowFocus();
+            }
+        }
+    }
+
+    // =========================================================================
+    // Refresh & Visual Feedback APIs
+    // =========================================================================
+
     public void RefreshAll(CombatState combat, GameState game, BalanceDatabase db, bool isResolvingRound)
     {
         ArgumentNullException.ThrowIfNull(combat);
@@ -326,56 +1060,84 @@ public partial class CombatHudController : Control
         _lastGame = game;
         _lastDb = db;
         _lastIsResolving = isResolvingRound;
-        IsExactMathLogVisible = game.ShowExactMathLog;
 
         EnsureValidSelections(combat);
+        _vm.Update(combat, game, db, SelectedFrontSlot);
+        SelectedFrontSlot = _vm.ActiveFrontSlot >= 0 ? _vm.ActiveFrontSlot : SelectedFrontSlot;
 
-        RefreshTopRibbonAndStrain(combat, game, db, isResolvingRound);
-        RefreshEnemyStrip(combat, game, db, isResolvingRound);
-        RefreshPartyStrip(combat, game, db, isResolvingRound);
-        RefreshCommandDeck(combat, game, db, isResolvingRound);
-        RefreshReserveVentAndExecute(combat, game, db, isResolvingRound);
-        RefreshEventTicker(combat, game);
+        // Defensive Invariant: never leave Safeguard / ManualReady active if any living unmerged Front hero lacks an order
+        if ((_ventSafeguardActive || _manualReadyPromptActive) &&
+            (isResolvingRound || combat.Outcome != CombatOutcome.Ongoing || _vm.LivingFrontSlots.Count == 0 || HasAnyUnqueuedLivingFrontHero(combat)))
+        {
+            _ventSafeguardActive = false;
+            _manualReadyPromptActive = false;
+        }
+        else if (_ventSafeguardActive && (!AutoExecuteRound || !_vm.HasEligibleUnqueuedReserveVent))
+        {
+            _ventSafeguardActive = false;
+            _manualReadyPromptActive = true;
+        }
 
-        // If a rebuilt container destroyed/hid the previously focused HUD button, restore command focus cleanly
-        // without stealing focus from external overlays (AspectLoomModal / F1 Playtest Overlay).
-        if (!isResolvingRound && IsVisibleInTree())
+        if (isResolvingRound && CurrentUiState != CombatUiState.Executing && CurrentUiState != CombatUiState.BattleSummary)
+        {
+            SetUiState(CombatUiState.Executing);
+        }
+        else if (!isResolvingRound && CurrentUiState == CombatUiState.Executing && combat.Outcome == CombatOutcome.Ongoing)
+        {
+            SetUiState(CombatUiState.CommandRoot);
+        }
+
+        UpdateActiveTargetName(combat);
+        RefreshChromeOnly();
+
+        bool externalOverlayOpen = IsExternalOverlayOpen();
+
+        if (CurrentUiState == CombatUiState.CommandSubDrawer)
+        {
+            if (_activeSubDrawerMode == CombatSubDrawerMode.Tactics)
+            {
+                _tacticsDrawer.Refresh(combat, game, _vm, IsLogDrawerOpen, grabFocus: false);
+                if (externalOverlayOpen)
+                {
+                    _tacticsDrawer.SetFocusActive(false);
+                }
+            }
+            else if (_activeSubDrawerMode != CombatSubDrawerMode.None)
+            {
+                _subDrawer.Refresh(combat, game, db, _vm, grabFocus: false);
+                if (externalOverlayOpen)
+                {
+                    _subDrawer.SetRowsFocusActive(false);
+                }
+            }
+        }
+
+        if (IsLogDrawerOpen)
+        {
+            _logDrawer.Refresh(combat, game);
+        }
+
+        if (CurrentUiState == CombatUiState.CommandRoot &&
+            !isResolvingRound &&
+            IsVisibleInTree() &&
+            !externalOverlayOpen)
         {
             Control? focusOwner = GetViewport()?.GuiGetFocusOwner();
-            bool focusDropped = focusOwner is null ||
-                                !GodotObject.IsInstanceValid(focusOwner) ||
-                                focusOwner.IsQueuedForDeletion() ||
-                                !focusOwner.IsVisibleInTree();
-            if (focusDropped)
+            bool focusLost = focusOwner is null ||
+                             !GodotObject.IsInstanceValid(focusOwner) ||
+                             focusOwner.IsQueuedForDeletion() ||
+                             !focusOwner.IsVisibleInTree();
+            if (focusLost)
             {
-                GrabDefaultCommandFocus();
+                _commandDeck.GrabPrimaryFocus(preserveCurrentIfValid: false);
             }
         }
     }
 
-    public void ShowComboBanner(int hitCount, int totalDamage, string comboLabel)
+    public void ShowActionBanner(string text, Color accentColor)
     {
         BuildUi();
-        if (hitCount <= 0 && string.IsNullOrWhiteSpace(comboLabel))
-        {
-            _comboBannerPanel.Visible = false;
-            return;
-        }
-
-        string title = string.IsNullOrWhiteSpace(comboLabel)
-            ? $"{hitCount} HIT CHAIN!"
-            : $"{hitCount} HIT  •  {comboLabel.ToUpperInvariant()}!";
-        string dmgLine = totalDamage > 0 ? $"\nTOTAL CHAIN DMG: {totalDamage:N0}" : string.Empty;
-        _comboBannerLabel.Text = title + dmgLine;
-        _comboBannerPanel.Visible = true;
-    }
-
-    public void HideComboBanner()
-    {
-        if (_uiBuilt)
-        {
-            _comboBannerPanel.Visible = false;
-        }
+        _topStrip.ShowActionBanner(text, accentColor, isTransientNotice: false);
     }
 
     public void ShowInlineBanner(string text, Color accentColor)
@@ -386,174 +1148,90 @@ public partial class CombatHudController : Control
             return;
         }
 
-        _inlineBannerPanel.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(accentColor));
-        _inlineBannerLabel.Text = text;
-        _inlineBannerLabel.Modulate = accentColor.Lightened(0.45f);
-        _inlineBannerPanel.Visible = true;
-        _inlineBannerTimer = 3.2f;
+        if (CurrentUiState == CombatUiState.Executing)
+        {
+            _topStrip.ShowActionBanner(text, accentColor, isTransientNotice: false);
+        }
+        else
+        {
+            ShowFooterToast(text, accentColor);
+        }
+    }
+
+    public void ShowFooterToast(string text, Color accentColor, float durationSeconds = 3.2f)
+    {
+        BuildUi();
+        _footerToastMessage = text;
+        _footerToastColor = accentColor;
+        _footerToastTimer = durationSeconds;
+        UpdateFooterDisplay();
+    }
+
+    public void ShowComboBanner(int hitCount, int totalDamage, string comboLabel)
+    {
+        BuildUi();
+        _comboCounter.ShowCombo(hitCount, totalDamage, comboLabel);
+    }
+
+    public void HideComboBanner()
+    {
+        if (_uiBuilt)
+        {
+            _comboCounter.HideCombo();
+        }
     }
 
     public void AppendEventMessage(string message, Color? accent = null)
     {
         BuildUi();
-        if (string.IsNullOrWhiteSpace(message))
+        _logDrawer.AppendMessage(message, accent);
+        if (IsLogDrawerOpen && _lastCombat is not null && _lastGame is not null)
         {
-            return;
-        }
-
-        string hex = (accent ?? UiThemeFactory.TextLight).ToHtml(false);
-        _tickerLines.Add($"[color=#{hex}]{EscapeBbCode(message)}[/color]");
-        if (_tickerLines.Count > 40)
-        {
-            _tickerLines.RemoveAt(0);
-        }
-
-        if (_lastCombat is not null && _lastGame is not null)
-        {
-            RefreshEventTicker(_lastCombat, _lastGame);
+            _logDrawer.Refresh(_lastCombat, _lastGame);
         }
     }
 
     public void ClearEventTicker()
     {
-        _tickerLines.Clear();
         if (_uiBuilt)
         {
-            _tickerRichText.Text = string.Empty;
+            _logDrawer.Clear();
         }
     }
 
     public void ShowBattleSummary(BattleEndSummary summary, CombatState combat, GameState game, BalanceDatabase db)
     {
-        ArgumentNullException.ThrowIfNull(summary);
         BuildUi();
+        _lastCombat = combat;
+        _lastGame = game;
+        _lastDb = db;
+        _lastIsResolving = false;
 
-        _summaryTitleLabel.Text = summary.Outcome switch
-        {
-            CombatOutcome.Victory => "VICTORY!",
-            CombatOutcome.IronboundCollapse => "IRONBOUND COLLAPSE — 100% OVERBURN",
-            CombatOutcome.Defeat => "PARTY DEFEATED",
-            CombatOutcome.Fled => "SAFE WITHDRAWAL",
-            _ => "BATTLE ENDED"
-        };
-        _summaryTitleLabel.Modulate = summary.Outcome switch
-        {
-            CombatOutcome.Victory => UiThemeFactory.AntiqueGoldBright,
-            CombatOutcome.IronboundCollapse => UiThemeFactory.StrainOverburn,
-            CombatOutcome.Defeat => UiThemeFactory.StrainFeral,
-            _ => UiThemeFactory.DraconicAzure
-        };
+        _subDrawer.Close();
+        _tacticsDrawer.Close();
+        _logDrawer.SetOpen(false, null, null);
+        _targetingLayer.HideAll();
+        _comboCounter.HideCombo();
+        _topStrip.HideActionBanner();
 
-        var sb = new StringBuilder();
-        sb.AppendLine($"[b]Rounds Elapsed:[/b] {summary.RoundsElapsed}  (Par: {summary.ParRounds})");
-        sb.AppendLine($"[b]Delve Lingering Strain Carried:[/b] [color=#{UiThemeFactory.GetStrainBandColor(CombatDomainHelpers.GetStrainBand(summary.CommittedDelveStrain)).ToHtml(false)}]{summary.CommittedDelveStrain}%[/color]");
+        SetUiState(CombatUiState.BattleSummary);
+        RefreshChromeOnly();
 
-        if (summary.Outcome == CombatOutcome.Victory)
-        {
-            string effTag = summary.EarnedEfficiencyBonus
-                ? " [color=#F7D47A](PAR EFFICIENCY BONUS!)[/color]"
-                : string.Empty;
-            sb.AppendLine();
-            sb.AppendLine($"[b]Universal 6-Way EXP:[/b] +{summary.BaseExpPerHero} EXP to all 6 heroes{effTag}");
-            if (summary.PartyXpBankAdded > 0)
-            {
-                sb.AppendLine($"[b]Party XP Bank:[/b] +{summary.PartyXpBankAdded} XP (Balance: {game.PartyXpBank})");
-            }
-
-            sb.AppendLine($"[b]Zenny Awarded:[/b] +{summary.ZennyAwarded}z  (Total: {game.Zenny}z)");
-
-            if (summary.ExpResult is not null)
-            {
-                var levelUps = new List<string>();
-                for (int i = 0; i < summary.ExpResult.HeroResults.Count; i++)
-                {
-                    ExpAwardResult hr = summary.ExpResult.HeroResults[i];
-                    if (hr.NewLevel > hr.OldLevel)
-                    {
-                        string hName = db.Heroes.TryGetValue(hr.HeroId, out HeroDefinition? hd) ? hd.Name : hr.HeroId;
-                        levelUps.Add($"{hName} Lv{hr.OldLevel}->{hr.NewLevel}");
-                    }
-                }
-
-                if (levelUps.Count > 0)
-                {
-                    sb.AppendLine($"[color=#49C66D][b]Level Ups:[/b] {string.Join(", ", levelUps)}[/color]");
-                }
-            }
-
-            if (summary.DroppedItems.Count > 0)
-            {
-                var dropLabels = new List<string>();
-                for (int i = 0; i < summary.DroppedItems.Count; i++)
-                {
-                    (string itemId, int qty) = summary.DroppedItems[i];
-                    string itemName = ResolveItemDisplayName(db, itemId);
-                    dropLabels.Add($"{itemName} x{qty}");
-                }
-
-                sb.AppendLine($"[b]Drops:[/b] {string.Join(", ", dropLabels)}");
-            }
-
-            if (summary.HavenTickResult is not null)
-            {
-                sb.AppendLine($"[b]Hearthward Haven:[/b] +{summary.HavenTickResult.TicksApplied} Battle Tick (Total: {summary.HavenTickResult.TotalBattleTicks})");
-                if (summary.HavenTickResult.CompletedPlotIds.Count > 0)
-                {
-                    var plotNames = summary.HavenTickResult.CompletedPlotIds
-                        .Select(id => db.HavenPlots.TryGetValue(id, out HavenPlotDefinition? p) ? p.Name : id);
-                    sb.AppendLine($"[color=#38D4E8][b]Plot Upgrades Completed:[/b] {string.Join(", ", plotNames)}[/color]");
-                }
-
-                if (summary.HavenTickResult.UnlockedMentorFeats.Count > 0)
-                {
-                    var featNames = summary.HavenTickResult.UnlockedMentorFeats
-                        .Select(f => db.Skills.TryGetValue(f.UnlockedSkillId, out SkillDefinition? sk) ? sk.Name : f.UnlockedSkillId);
-                    sb.AppendLine($"[color=#F7D47A][b]Mentor Feats Unlocked:[/b] {string.Join(", ", featNames)}[/color]");
-                }
-            }
-
-            if (summary.BondAwards.Count > 0)
-            {
-                var bondTexts = new List<string>();
-                for (int i = 0; i < summary.BondAwards.Count; i++)
-                {
-                    BondAwardResult ba = summary.BondAwards[i];
-                    string hName = db.Heroes.TryGetValue(ba.HeroId, out HeroDefinition? hd) ? hd.Name : ba.HeroId;
-                    string rankUp = ba.RankedUp ? $" -> RANK {ba.NewBondRank}!" : string.Empty;
-                    bondTexts.Add($"{hName} +{ba.XpApplied} Bond{rankUp}");
-                }
-
-                sb.AppendLine($"[b]Companion Synergy:[/b] {string.Join(", ", bondTexts)}");
-            }
-        }
-        else if (summary.Outcome == CombatOutcome.IronboundCollapse)
-        {
-            sb.AppendLine();
-            sb.AppendLine("[color=#E84747]Ironbound Difficulty: 100% Overburn caused an immediate collapse. Reload or return to Sanctuary.[/color]");
-        }
-
-        if (summary.ExhaustedHeroIds.Count > 0)
-        {
-            var names = summary.ExhaustedHeroIds
-                .Select(id => db.Heroes.TryGetValue(id, out HeroDefinition? hd) ? hd.Name : id);
-            sb.AppendLine($"[color=#F29B38][b]KO Exhaustion (+1 Stack, -10% MaxHP):[/b] {string.Join(", ", names)} (Clear at Town Inn / Haven Shrine)[/color]");
-        }
-
-        _summaryBodyRich.Text = sb.ToString();
-        _summaryOverlay.Visible = true;
-        _summaryConfirmButton.GrabFocus();
+        bool blocked = IsExternalOverlayOpen();
+        _wasBlockedByExternalOverlay = blocked;
+        _battleSummary.ShowSummary(summary, combat, game, db, grabFocus: !blocked);
     }
 
     public void HideBattleSummary()
     {
         if (_uiBuilt)
         {
-            _summaryOverlay.Visible = false;
+            _battleSummary.HideSummary();
         }
     }
 
     // =========================================================================
-    // UI Construction (Clean 1280x720 Tactical Layout)
+    // UI Construction (Exact 21 Semantic Control Names, Pooled & Lightweight)
     // =========================================================================
 
     private void BuildUi()
@@ -567,2077 +1245,866 @@ public partial class CombatHudController : Control
         MouseFilter = MouseFilterEnum.Ignore;
         SetAnchorsPreset(LayoutPreset.FullRect);
 
-        var rootMargin = new MarginContainer
-        {
-            Name = "HudMargins",
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        rootMargin.SetAnchorsPreset(LayoutPreset.FullRect);
-        rootMargin.AddThemeConstantOverride("margin_left", 8);
-        rootMargin.AddThemeConstantOverride("margin_right", 8);
-        rootMargin.AddThemeConstantOverride("margin_top", 6);
-        rootMargin.AddThemeConstantOverride("margin_bottom", 6);
-        AddChild(rootMargin);
-
-        var rootVBox = new VBoxContainer
-        {
-            Name = "HudRootVBox",
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        rootVBox.AddThemeConstantOverride("separation", 6);
-        rootMargin.AddChild(rootVBox);
-
-        // ---------------------------------------------------------------------
-        // 1. TOP STRIP: Initiative Ribbon + Chain Brackets (Left) & Strain Gauge (Right)
-        // ---------------------------------------------------------------------
-        var topRow = new HBoxContainer
-        {
-            CustomMinimumSize = new Vector2(0.0f, 102.0f),
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        topRow.AddThemeConstantOverride("separation", 8);
-        rootVBox.AddChild(topRow);
-
-        var ribbonPanel = new PanelContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsStretchRatio = 2.15f,
-            MouseFilter = MouseFilterEnum.Stop
-        };
-        ribbonPanel.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(0.90f));
-        topRow.AddChild(ribbonPanel);
-
-        var ribbonVBox = new VBoxContainer();
-        ribbonVBox.AddThemeConstantOverride("separation", 3);
-        ribbonPanel.AddChild(ribbonVBox);
-
-        var ribbonTopMeta = new HBoxContainer();
-        ribbonVBox.AddChild(ribbonTopMeta);
-
-        _phaseRoundLabel = new Label
-        {
-            Text = "ROUND 1  •  PHASE 0: COMMAND INPUT",
-            Modulate = UiThemeFactory.AntiqueGoldBright,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        _phaseRoundLabel.AddThemeFontSizeOverride("font_size", 13);
-        ribbonTopMeta.AddChild(_phaseRoundLabel);
-
-        _chainPreviewSummaryLabel = new Label
-        {
-            Text = "Queue adjacent allies to link Chains",
-            Modulate = UiThemeFactory.DraconicAzure
-        };
-        _chainPreviewSummaryLabel.AddThemeFontSizeOverride("font_size", 13);
-        ribbonTopMeta.AddChild(_chainPreviewSummaryLabel);
-
-        var ribbonScroll = new ScrollContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            VerticalScrollMode = ScrollContainer.ScrollMode.Disabled
-        };
-        ribbonVBox.AddChild(ribbonScroll);
-
-        _ribbonContainer = new HBoxContainer();
-        _ribbonContainer.AddThemeConstantOverride("separation", 6);
-        ribbonScroll.AddChild(_ribbonContainer);
-
-        // Dragon Strain Gauge Panel (Right-Top)
-        var strainPanel = new PanelContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsStretchRatio = 1.0f,
-            MouseFilter = MouseFilterEnum.Stop
-        };
-        strainPanel.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(0.92f));
-        topRow.AddChild(strainPanel);
-
-        var strainVBox = new VBoxContainer();
-        strainVBox.AddThemeConstantOverride("separation", 4);
-        strainPanel.AddChild(strainVBox);
-
-        var strainHeader = new HBoxContainer();
-        strainHeader.AddThemeConstantOverride("separation", 6);
-        strainVBox.AddChild(strainHeader);
-
-        _strainValueLabel = new Label
-        {
-            Text = "STRAIN 0% | AVAIL 0%",
-            Modulate = UiThemeFactory.StrainHarmonic,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        _strainValueLabel.AddThemeFontSizeOverride("font_size", 14);
-        strainHeader.AddChild(_strainValueLabel);
-
-        _speedButton = new Button
-        {
-            Text = "1x [V]",
-            CustomMinimumSize = new Vector2(66.0f, 26.0f),
-            FocusMode = FocusModeEnum.All,
-            TooltipText = "Cycle Combat Speed (1x / 2x / 4x) [V / R2]"
-        };
-        _speedButton.AddThemeFontSizeOverride("font_size", 12);
-        _speedButton.Pressed += () =>
-        {
-            ProceduralAudioEngine.Instance?.PlayUiMove();
-            ToggleSpeedRequested?.Invoke();
-        };
-        strainHeader.AddChild(_speedButton);
-
-        _mathLogToggleButton = new Button
-        {
-            Text = "Math Log",
-            CustomMinimumSize = new Vector2(78.0f, 26.0f),
-            FocusMode = FocusModeEnum.All,
-            TooltipText = "Toggle Exact Math & Telemetry Log Details"
-        };
-        _mathLogToggleButton.AddThemeFontSizeOverride("font_size", 12);
-        _mathLogToggleButton.Pressed += () =>
-        {
-            ProceduralAudioEngine.Instance?.PlayUiMove();
-            if (GameSession.Instance is { IsInitialized: true } sess)
-            {
-                sess.DebugSetShowExactMathLog(!sess.State.ShowExactMathLog);
-                IsExactMathLogVisible = sess.State.ShowExactMathLog;
-                if (_lastCombat is not null && _lastGame is not null)
-                {
-                    RefreshEventTicker(_lastCombat, _lastGame);
-                    UpdateMathLogButtonStyle();
-                }
-            }
-        };
-        strainHeader.AddChild(_mathLogToggleButton);
-
-        _strainBar = new ProgressBar
-        {
-            MinValue = 0.0,
-            MaxValue = 100.0,
-            Value = 0.0,
-            ShowPercentage = false,
-            CustomMinimumSize = new Vector2(0.0f, 22.0f)
-        };
-        strainVBox.AddChild(_strainBar);
-
-        _strainTickOverlay = new StrainTickOverlay
-        {
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        _strainTickOverlay.SetAnchorsPreset(LayoutPreset.FullRect);
-        _strainBar.AddChild(_strainTickOverlay);
-
-        _strainBandLabel = new Label
-        {
-            Text = "HARMONIC (0–49%)  •  50% Overdrive  •  80% Feral Pierce",
-            Modulate = UiThemeFactory.TextMuted,
-            ClipText = true
-        };
-        _strainBandLabel.AddThemeFontSizeOverride("font_size", 12);
-        strainVBox.AddChild(_strainBandLabel);
-
-        // ---------------------------------------------------------------------
-        // 2. MIDDLE STAGE OVERLAY BAND (Left: Enemy Cards, Center: Open 3D Stage, Right: Ticker/Combo)
-        // ---------------------------------------------------------------------
-        var middleRow = new HBoxContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        middleRow.AddThemeConstantOverride("separation", 8);
-        rootVBox.AddChild(middleRow);
-
-        // Upper-Left Enemy Tactical Strip
-        var leftMiddleCol = new VBoxContainer
-        {
-            CustomMinimumSize = new Vector2(342.0f, 0.0f),
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        leftMiddleCol.AddThemeConstantOverride("separation", 5);
-        middleRow.AddChild(leftMiddleCol);
-
-        var enemyScroll = new ScrollContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            MouseFilter = MouseFilterEnum.Pass
-        };
-        leftMiddleCol.AddChild(enemyScroll);
-
-        _enemyListContainer = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        _enemyListContainer.AddThemeConstantOverride("separation", 5);
-        enemyScroll.AddChild(_enemyListContainer);
-
-        // Practice Golem Controls (hidden unless Practice Golem encounter)
-        _golemPanel = new PanelContainer
-        {
-            Visible = false,
-            MouseFilter = MouseFilterEnum.Stop
-        };
-        _golemPanel.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(0.92f, UiThemeFactory.DraconicAzure));
-        leftMiddleCol.AddChild(_golemPanel);
-
-        var golemVBox = new VBoxContainer();
-        golemVBox.AddThemeConstantOverride("separation", 4);
-        _golemPanel.AddChild(golemVBox);
-
-        _golemTelemetryLabel = new Label
-        {
-            Text = "PRACTICE GOLEM DRILL",
-            Modulate = UiThemeFactory.DraconicAzure
-        };
-        _golemTelemetryLabel.AddThemeFontSizeOverride("font_size", 12);
-        golemVBox.AddChild(_golemTelemetryLabel);
-
-        _golemButtonsRow = new HBoxContainer();
-        _golemButtonsRow.AddThemeConstantOverride("separation", 4);
-        golemVBox.AddChild(_golemButtonsRow);
-
-        // Center Transparent Spacer keeping the 3D Diagonal Isometric Arena unobstructed!
-        var centerStageSpacer = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        middleRow.AddChild(centerStageSpacer);
-
-        _inlineBannerPanel = new PanelContainer
-        {
-            Visible = false,
-            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        centerStageSpacer.AddChild(_inlineBannerPanel);
-
-        _inlineBannerLabel = new Label
-        {
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
-        _inlineBannerLabel.AddThemeFontSizeOverride("font_size", 15);
-        _inlineBannerPanel.AddChild(_inlineBannerLabel);
-
-        // Upper-Right Combo Banner & Scrollable Event Ticker
-        var rightMiddleCol = new VBoxContainer
-        {
-            CustomMinimumSize = new Vector2(330.0f, 0.0f),
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        rightMiddleCol.AddThemeConstantOverride("separation", 5);
-        middleRow.AddChild(rightMiddleCol);
-
-        _comboBannerPanel = new PanelContainer
-        {
-            Visible = false,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        _comboBannerPanel.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.AntiqueGoldBright));
-        rightMiddleCol.AddChild(_comboBannerPanel);
-
-        _comboBannerLabel = new Label
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Modulate = UiThemeFactory.ParchmentLight,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
-        };
-        _comboBannerLabel.AddThemeFontSizeOverride("font_size", 16);
-        _comboBannerPanel.AddChild(_comboBannerLabel);
-
-        _tickerPanel = new PanelContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            MouseFilter = MouseFilterEnum.Stop
-        };
-        _tickerPanel.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(0.84f));
-        rightMiddleCol.AddChild(_tickerPanel);
-
-        var tickerVBox = new VBoxContainer();
-        tickerVBox.AddThemeConstantOverride("separation", 3);
-        _tickerPanel.AddChild(tickerVBox);
-
-        _tickerHeaderLabel = new Label
-        {
-            Text = "COMBAT EVENT TICKER",
-            Modulate = UiThemeFactory.AntiqueGold
-        };
-        _tickerHeaderLabel.AddThemeFontSizeOverride("font_size", 12);
-        tickerVBox.AddChild(_tickerHeaderLabel);
-
-        _tickerRichText = new RichTextLabel
-        {
-            BbcodeEnabled = true,
-            ScrollFollowing = true,
-            FitContent = false,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            SelectionEnabled = false
-        };
-        _tickerRichText.AddThemeFontSizeOverride("normal_font_size", 12);
-        _tickerRichText.AddThemeFontSizeOverride("bold_font_size", 12);
-        tickerVBox.AddChild(_tickerRichText);
-
-        // ---------------------------------------------------------------------
-        // 3. BOTTOM TACTICAL DECK (Left: 6-Hero Strip | Center: Commands | Right: Reserve Vent & Execute)
-        // ---------------------------------------------------------------------
-        var bottomRow = new HBoxContainer
-        {
-            CustomMinimumSize = new Vector2(0.0f, 258.0f),
-            MouseFilter = MouseFilterEnum.Stop
-        };
-        bottomRow.AddThemeConstantOverride("separation", 8);
-        rootVBox.AddChild(bottomRow);
-
-        // Bottom-Left: 6-Hero Party Strip (3 Front + 3 Back)
-        var partyPanel = new PanelContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsStretchRatio = 1.62f
-        };
-        partyPanel.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(0.94f));
-        bottomRow.AddChild(partyPanel);
-
-        var partyVBox = new VBoxContainer();
-        partyVBox.AddThemeConstantOverride("separation", 3);
-        partyPanel.AddChild(partyVBox);
-
-        var partyHeaderRow = new HBoxContainer();
-        partyVBox.AddChild(partyHeaderRow);
-
-        var frontHdr = new Label
-        {
-            Text = "FRONT ROW (ACTIVE 0–2)",
-            Modulate = UiThemeFactory.AntiqueGoldBright,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        frontHdr.AddThemeFontSizeOverride("font_size", 12);
-        partyHeaderRow.AddChild(frontHdr);
-
-        _swapModeHintLabel = new Label
-        {
-            Text = "Click ⇄ for 0-Cost Row Swap",
-            Modulate = UiThemeFactory.DraconicAzure
-        };
-        _swapModeHintLabel.AddThemeFontSizeOverride("font_size", 11);
-        partyHeaderRow.AddChild(_swapModeHintLabel);
-
-        _frontPartyList = new VBoxContainer();
-        _frontPartyList.AddThemeConstantOverride("separation", 3);
-        partyVBox.AddChild(_frontPartyList);
-
-        var backHdr = new Label
-        {
-            Text = "BACK ROW (RESERVE 3–5  •  UNTARGETABLE  •  CP +AP/HP REGEN)",
-            Modulate = UiThemeFactory.DraconicAzure
-        };
-        backHdr.AddThemeFontSizeOverride("font_size", 11);
-        partyVBox.AddChild(backHdr);
-
-        _backPartyList = new VBoxContainer();
-        _backPartyList.AddThemeConstantOverride("separation", 3);
-        partyVBox.AddChild(_backPartyList);
-
-        // Bottom-Center: Phase 0 Command Panel
-        var cmdPanel = new PanelContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsStretchRatio = 1.48f
-        };
-        cmdPanel.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(0.95f));
-        bottomRow.AddChild(cmdPanel);
-
-        var cmdVBox = new VBoxContainer();
-        cmdVBox.AddThemeConstantOverride("separation", 5);
-        cmdPanel.AddChild(cmdVBox);
-
-        // Active hero + Target cycle header
-        var cmdTopRow = new HBoxContainer();
-        cmdTopRow.AddThemeConstantOverride("separation", 6);
-        cmdVBox.AddChild(cmdTopRow);
-
-        _activeHeroHeaderLabel = new Label
-        {
-            Text = "F0 Kael — Phase 0 Orders",
-            Modulate = UiThemeFactory.AntiqueGoldBright,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            ClipText = true
-        };
-        _activeHeroHeaderLabel.AddThemeFontSizeOverride("font_size", 14);
-        cmdTopRow.AddChild(_activeHeroHeaderLabel);
-
-        _targetCycleButton = new Button
-        {
-            Text = "Foe: --",
-            CustomMinimumSize = new Vector2(118.0f, 26.0f),
-            FocusMode = FocusModeEnum.All,
-            TooltipText = "Cycle targeted enemy"
-        };
-        _targetCycleButton.AddThemeFontSizeOverride("font_size", 12);
-        _targetCycleButton.Pressed += CycleEnemyTarget;
-        cmdTopRow.AddChild(_targetCycleButton);
-
-        _allyTargetCycleButton = new Button
-        {
-            Text = "Ally: --",
-            CustomMinimumSize = new Vector2(96.0f, 26.0f),
-            FocusMode = FocusModeEnum.All,
-            TooltipText = "Cycle ally target for single-ally buffs/heals/items"
-        };
-        _allyTargetCycleButton.AddThemeFontSizeOverride("font_size", 12);
-        _allyTargetCycleButton.Pressed += CycleAllyTarget;
-        cmdTopRow.AddChild(_allyTargetCycleButton);
-
-        // Free Actions Row: 5 Formations + Free Scan
-        var freeRow = new HBoxContainer();
-        freeRow.AddThemeConstantOverride("separation", 4);
-        cmdVBox.AddChild(freeRow);
-
-        _formationBar = new HBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        _formationBar.AddThemeConstantOverride("separation", 3);
-        freeRow.AddChild(_formationBar);
-
-        _scanButton = new Button
-        {
-            Text = "Scan (Free)",
-            CustomMinimumSize = new Vector2(94.0f, 28.0f),
-            FocusMode = FocusModeEnum.All,
-            TooltipText = "Free 0-AP Scan: reveals exact HP, Honest Phase Pips, Elemental Affinities, Flat Barrier, Disrupt Meter & Azure Rune Insight Pips!"
-        };
-        _scanButton.AddThemeFontSizeOverride("font_size", 12);
-        _scanButton.AddThemeColorOverride("font_color", UiThemeFactory.DraconicAzure);
-        _scanButton.Pressed += () =>
-        {
-            ProceduralAudioEngine.Instance?.PlayUiConfirm();
-            FreeScanRequested?.Invoke(SelectedEnemyIndex);
-        };
-        freeRow.AddChild(_scanButton);
-
-        cmdVBox.AddChild(new HSeparator());
-
-        var cmdScroll = new ScrollContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
-        };
-        cmdVBox.AddChild(cmdScroll);
-
-        _commandContentBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        _commandContentBox.AddThemeConstantOverride("separation", 5);
-        cmdScroll.AddChild(_commandContentBox);
-
-        // Bottom-Right: Dedicated Back-Row Reserve Vent Panel (1/Round) + Execute Round
-        var ventPanel = new PanelContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsStretchRatio = 1.02f
-        };
-        ventPanel.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(0.95f, UiThemeFactory.DraconicAzure));
-        bottomRow.AddChild(ventPanel);
-
-        var ventVBox = new VBoxContainer();
-        ventVBox.AddThemeConstantOverride("separation", 4);
-        ventPanel.AddChild(ventVBox);
-
-        var ventTitle = new Label
-        {
-            Text = "BACK-ROW RESERVE VENT (1/RD)",
-            Modulate = UiThemeFactory.DraconicAzure
-        };
-        ventTitle.AddThemeFontSizeOverride("font_size", 12);
-        ventVBox.AddChild(ventTitle);
-
-        var ventSubtitle = new Label
-        {
-            Text = "Executes Phase 1 — Before Fast Dragons!",
-            Modulate = UiThemeFactory.AntiqueGoldBright
-        };
-        ventSubtitle.AddThemeFontSizeOverride("font_size", 11);
-        ventVBox.AddChild(ventSubtitle);
-
-        var ventStatusRow = new HBoxContainer();
-        ventStatusRow.AddThemeConstantOverride("separation", 4);
-        ventVBox.AddChild(ventStatusRow);
-
-        _ventStatusLabel = new Label
-        {
-            Text = "Slot: OPEN (0 AP, Siphons Strain)",
-            Modulate = UiThemeFactory.TextMuted,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            ClipText = true
-        };
-        _ventStatusLabel.AddThemeFontSizeOverride("font_size", 11);
-        ventStatusRow.AddChild(_ventStatusLabel);
-
-        _clearVentButton = new Button
-        {
-            Text = "Clear",
-            CustomMinimumSize = new Vector2(54.0f, 22.0f),
-            Visible = false,
-            FocusMode = FocusModeEnum.All
-        };
-        _clearVentButton.AddThemeFontSizeOverride("font_size", 11);
-        _clearVentButton.Pressed += () =>
+        // 1. Hollow BoF IV Color-Coded Peripheral Rim (non-occluding)
+        _peripheralRim = new CombatPeripheralRim();
+        AddChild(_peripheralRim);
+
+        // 2. Slim Top Strip (CombatTopStrip, CombatInitiativeRibbon, CombatStrainPill, CombatActionBanner)
+        _topStrip = new CombatTopStripWidget();
+        _topStrip.EnsureBuilt();
+        _topStrip.SpeedToggleClicked += () => ToggleSpeedRequested?.Invoke();
+        _topStrip.LogToggleClicked += ToggleLogDrawer;
+        AddChild(_topStrip);
+
+        // 3. Dynamic Arcade Combo Counter (CombatComboCounter — sibling of CombatTopStrip!)
+        _comboCounter = new CombatComboCounterWidget();
+        _comboCounter.EnsureBuilt();
+        AddChild(_comboCounter);
+
+        // 4. Direct On-Stage 3D Target Reticle, Nameplate & QuickInspect Popover
+        _targetingLayer = new CombatTargetingOverlayWidget();
+        _targetingLayer.EnsureBuilt();
+        _targetingLayer.QuickInspectCycleRequested += CycleQuickInspectEnemy;
+        _targetingLayer.QuickInspectCloseRequested += () =>
         {
             ProceduralAudioEngine.Instance?.PlayUiCancel();
-            ReserveVentCleared?.Invoke();
+            CloseQuickInspect();
         };
-        ventStatusRow.AddChild(_clearVentButton);
+        AddChild(_targetingLayer);
 
-        var ventScroll = new ScrollContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
-        };
-        ventVBox.AddChild(ventScroll);
-
-        _ventListBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        _ventListBox.AddThemeConstantOverride("separation", 4);
-        ventScroll.AddChild(_ventListBox);
-
-        _executeRoundButton = new Button
-        {
-            Text = "EXECUTE ROUND",
-            CustomMinimumSize = new Vector2(0.0f, 40.0f),
-            FocusMode = FocusModeEnum.All
-        };
-        _executeRoundButton.AddThemeFontSizeOverride("font_size", 15);
-        _executeRoundButton.Pressed += () =>
+        // 5. Contextual Action Sub-Drawer (CombatSubDrawer: Skills/Kith, Items, Reserve Vent)
+        _subDrawer = new CombatSubDrawerWidget();
+        _subDrawer.EnsureBuilt();
+        _subDrawer.SkillChosen += OnSkillOrKithChosen;
+        _subDrawer.ItemChosen += OnItemChosen;
+        _subDrawer.ReserveVentChosen += (heroId, ventId) =>
         {
             ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            EnterCommandRootState(preserveFocusButton: true);
+            ReserveVentQueued?.Invoke(heroId, ventId);
+        };
+        _subDrawer.ReserveVentClearChosen += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiCancel();
+            EnterCommandRootState(preserveFocusButton: true);
+            ReserveVentCleared?.Invoke();
+        };
+        _subDrawer.SpeculativeOrderPreviewChanged += OnSpeculativeHoverOrderChanged;
+        _subDrawer.HelpTextChanged += SetCommandHelpDescription;
+        _subDrawer.SkillTabChanged += _ =>
+        {
+            if (_lastCombat is not null && _lastGame is not null && _lastDb is not null &&
+                CurrentUiState == CombatUiState.CommandSubDrawer &&
+                _activeSubDrawerMode == CombatSubDrawerMode.Skills)
+            {
+                _vm.Update(_lastCombat, _lastGame, _lastDb, SelectedFrontSlot);
+                _subDrawer.Refresh(_lastCombat, _lastGame, _lastDb, _vm, grabFocus: true);
+                RefreshChromeOnly();
+            }
+        };
+        _subDrawer.BackRequested += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiCancel();
+            EnterCommandRootState(preserveFocusButton: true, restoreReadyPromptIfAllQueued: true);
+        };
+        AddChild(_subDrawer);
+
+        // 6. Unified Tactics Drawer (CombatTacticsDrawer) & Opt-In Combat Log Drawer
+        _tacticsDrawer = new CombatTacticsDrawerWidget();
+        _tacticsDrawer.EnsureBuilt();
+        _tacticsDrawer.FormationChosen += f =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            FormationSwitchRequested?.Invoke(f);
+        };
+        _tacticsDrawer.OpenReserveVentChosen += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            OpenSubDrawer(CombatSubDrawerMode.ReserveVent);
+        };
+        _tacticsDrawer.ChargeToggleChosen += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            EnterCommandRootState(preserveFocusButton: true);
+            ChargeToggleRequested?.Invoke();
+        };
+        _tacticsDrawer.AutoExecuteToggled += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            AutoExecuteRound = !AutoExecuteRound;
+        };
+        _tacticsDrawer.FleeChosen += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            EnterCommandRootState(preserveFocusButton: true);
+            FrontOrderQueued?.Invoke(SelectedFrontSlot, new CombatOrder { ActionType = CombatActionType.Flee });
+        };
+        _tacticsDrawer.ToggleLogChosen += ToggleLogDrawer;
+        _tacticsDrawer.PracticeGolemModeChosen += mode =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            PracticeGolemModeChanged?.Invoke(mode);
+        };
+        _tacticsDrawer.PracticeRetreatChosen += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiCancel();
+            PracticeRetreatRequested?.Invoke();
+        };
+        _tacticsDrawer.HelpTextChanged += SetCommandHelpDescription;
+        _tacticsDrawer.CloseRequested += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiCancel();
+            EnterCommandRootState(preserveFocusButton: true, restoreReadyPromptIfAllQueued: true);
+        };
+        AddChild(_tacticsDrawer);
+
+        _logDrawer = new CombatLogDrawerWidget();
+        _logDrawer.EnsureBuilt();
+        _logDrawer.CloseRequested += CloseLogDrawer;
+        _logDrawer.ExactMathToggled += () =>
+        {
+            if (_lastGame is not null && _lastCombat is not null)
+            {
+                _lastGame.ShowExactMathLog = !_lastGame.ShowExactMathLog;
+                _logDrawer.Refresh(_lastCombat, _lastGame);
+            }
+        };
+        AddChild(_logDrawer);
+
+        // 7. Bottom Chrome (CombatBottomChrome: 154px <= 160px; Hidden in Executing & BattleSummary)
+        _bottomChrome = new Control
+        {
+            Name = "CombatBottomChrome",
+            MouseFilter = MouseFilterEnum.Ignore,
+            AnchorLeft = 0.0f,
+            AnchorRight = 1.0f,
+            AnchorTop = 1.0f,
+            AnchorBottom = 1.0f,
+            OffsetLeft = 0.0f,
+            OffsetRight = 0.0f,
+            OffsetTop = -154.0f,
+            OffsetBottom = 0.0f,
+            CustomMinimumSize = new Vector2(0.0f, 154.0f)
+        };
+        AddChild(_bottomChrome);
+
+        // 7a. Bottom-Left Command Deck (CombatRootDeck + BtnCmdAttack/Skills/Guard/Item/Dragon/Tactics)
+        _commandDeck = new CombatCommandDeckWidget();
+        _commandDeck.EnsureBuilt();
+        _commandDeck.AttackClicked += OnAttackClicked;
+        _commandDeck.SkillsClicked += () =>
+        {
+            if (CurrentUiState != CombatUiState.CommandRoot)
+            {
+                return;
+            }
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            OpenSubDrawer(CombatSubDrawerMode.Skills);
+        };
+        _commandDeck.GuardClicked += () =>
+        {
+            if (CurrentUiState != CombatUiState.CommandRoot)
+            {
+                return;
+            }
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            FrontOrderQueued?.Invoke(SelectedFrontSlot, new CombatOrder { ActionType = CombatActionType.Guard });
+        };
+        _commandDeck.ItemClicked += () =>
+        {
+            if (CurrentUiState != CombatUiState.CommandRoot)
+            {
+                return;
+            }
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            OpenSubDrawer(CombatSubDrawerMode.Items);
+        };
+        _commandDeck.DragonClicked += OnDragonOrRevertClicked;
+        _commandDeck.TacticsClicked += ToggleTacticsDrawer;
+        _commandDeck.InlineSwapClicked += dir =>
+        {
+            if (CurrentUiState != CombatUiState.CommandRoot)
+            {
+                return;
+            }
+            InlineSwapDirectionRequested?.Invoke(dir);
+        };
+        _commandDeck.CommandHelpChanged += SetCommandHelpDescription;
+        _commandDeck.SafeguardFightClicked += () =>
+        {
+            if (CurrentUiState != CombatUiState.CommandRoot)
+            {
+                return;
+            }
+            _ventSafeguardActive = false;
+            _manualReadyPromptActive = false;
             ExecuteRoundRequested?.Invoke();
         };
-        ventVBox.AddChild(_executeRoundButton);
+        _commandDeck.SafeguardAddVentClicked += () =>
+        {
+            if (CurrentUiState != CombatUiState.CommandRoot)
+            {
+                return;
+            }
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            OpenSubDrawer(CombatSubDrawerMode.ReserveVent);
+        };
+        _bottomChrome.AddChild(_commandDeck);
 
-        // ---------------------------------------------------------------------
-        // 4. POST-BATTLE SUMMARY OVERLAY BANNER
-        // ---------------------------------------------------------------------
-        BuildSummaryModal();
+        // 7b. Bottom-Right Party Strip (CombatPartyStrip + BtnReserveVentPill)
+        _partyStrip = new CombatPartyStripWidget();
+        _partyStrip.EnsureBuilt();
+        _partyStrip.FrontPlateClicked += OnFrontPlateClicked;
+        _partyStrip.BackChipClicked += OnBackChipClicked;
+        _partyStrip.ReserveVentPillClicked += () =>
+        {
+            if (CurrentUiState is not (CombatUiState.CommandRoot or CombatUiState.CommandSubDrawer))
+            {
+                return;
+            }
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            OpenSubDrawer(CombatSubDrawerMode.ReserveVent);
+        };
+        _bottomChrome.AddChild(_partyStrip);
+
+        // 7c. Slim 22px Contextual Help Footer (CombatHelpFooter)
+        _helpFooter = new PanelContainer
+        {
+            Name = "CombatHelpFooter",
+            MouseFilter = MouseFilterEnum.Ignore,
+            AnchorLeft = 0.0f,
+            AnchorRight = 1.0f,
+            AnchorTop = 1.0f,
+            AnchorBottom = 1.0f,
+            OffsetLeft = 0.0f,
+            OffsetRight = 0.0f,
+            OffsetTop = -22.0f,
+            OffsetBottom = 0.0f,
+            CustomMinimumSize = new Vector2(0.0f, 22.0f)
+        };
+        _helpFooter.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateCombatFooterStyle());
+        _bottomChrome.AddChild(_helpFooter);
+
+        var footerRow = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        footerRow.AddThemeConstantOverride("separation", 12);
+        _helpFooter.AddChild(footerRow);
+
+        _footerDescLabel = new Label
+        {
+            Text = "Strike a single enemy with your equipped weapon.",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            VerticalAlignment = VerticalAlignment.Center,
+            Modulate = UiThemeFactory.TextLight,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        _footerDescLabel.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatTagFontSize);
+        footerRow.AddChild(_footerDescLabel);
+
+        _footerHintLabel = new Label
+        {
+            Text = string.Empty,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Modulate = UiThemeFactory.AntiqueGoldBright,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        _footerHintLabel.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatTagFontSize);
+        footerRow.AddChild(_footerHintLabel);
+
+        // 8. Post-Battle Summary Modal (BattleSummaryOverlay)
+        _battleSummary = new CombatBattleSummaryWidget();
+        _battleSummary.EnsureBuilt();
+        _battleSummary.ContinueConfirmed += () => BattleEndConfirmed?.Invoke();
+        AddChild(_battleSummary);
 
         _uiBuilt = true;
     }
 
-    private void BuildSummaryModal()
+    // =========================================================================
+    // Internal Handlers & Speculative Chain Preview
+    // =========================================================================
+
+    private void SetUiState(CombatUiState newState)
     {
-        _summaryOverlay = new Control
+        if (CurrentUiState == newState)
         {
-            Name = "BattleSummaryOverlay",
-            Visible = false,
-            MouseFilter = MouseFilterEnum.Stop
-        };
-        _summaryOverlay.SetAnchorsPreset(LayoutPreset.FullRect);
-        AddChild(_summaryOverlay);
+            return;
+        }
 
-        var scrim = new ColorRect
-        {
-            Color = new Color(0.03f, 0.05f, 0.09f, 0.78f),
-            MouseFilter = MouseFilterEnum.Stop
-        };
-        scrim.SetAnchorsPreset(LayoutPreset.FullRect);
-        _summaryOverlay.AddChild(scrim);
-
-        var center = new CenterContainer();
-        center.SetAnchorsPreset(LayoutPreset.FullRect);
-        _summaryOverlay.AddChild(center);
-
-        var panel = new PanelContainer
-        {
-            CustomMinimumSize = new Vector2(680.0f, 410.0f)
-        };
-        panel.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(0.98f, UiThemeFactory.AntiqueGoldBright));
-        center.AddChild(panel);
-
-        var vbox = new VBoxContainer();
-        vbox.AddThemeConstantOverride("separation", 10);
-        panel.AddChild(vbox);
-
-        _summaryTitleLabel = new Label
-        {
-            Text = "VICTORY!",
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Modulate = UiThemeFactory.AntiqueGoldBright
-        };
-        _summaryTitleLabel.AddThemeFontSizeOverride("font_size", 26);
-        vbox.AddChild(_summaryTitleLabel);
-
-        vbox.AddChild(new HSeparator());
-
-        _summaryBodyRich = new RichTextLabel
-        {
-            BbcodeEnabled = true,
-            SizeFlagsVertical = SizeFlags.ExpandFill
-        };
-        _summaryBodyRich.AddThemeFontSizeOverride("normal_font_size", 15);
-        _summaryBodyRich.AddThemeFontSizeOverride("bold_font_size", 15);
-        vbox.AddChild(_summaryBodyRich);
-
-        _summaryConfirmButton = new Button
-        {
-            Text = "Continue [Enter / E / A]",
-            CustomMinimumSize = new Vector2(240.0f, 42.0f),
-            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
-            FocusMode = FocusModeEnum.All
-        };
-        _summaryConfirmButton.AddThemeFontSizeOverride("font_size", 16);
-        _summaryConfirmButton.Pressed += () =>
-        {
-            ProceduralAudioEngine.Instance?.PlayUiConfirm();
-            BattleEndConfirmed?.Invoke();
-        };
-        vbox.AddChild(_summaryConfirmButton);
+        CurrentUiState = newState;
+        UiStateChanged?.Invoke();
     }
 
-    // =========================================================================
-    // Live Data Refresh Sections
-    // =========================================================================
-
-    private void RefreshTopRibbonAndStrain(CombatState combat, GameState game, BalanceDatabase db, bool isResolvingRound)
+    private void RefreshIfReady()
     {
-        string phaseText = isResolvingRound
-            ? "RESOLVING 4-PHASE ROUND..."
-            : combat.Phase switch
-            {
-                CombatPhase.CommandInput => "PHASE 0: COMMAND INPUT",
-                CombatPhase.ReserveVent => "PHASE 1: RESERVE VENT",
-                CombatPhase.MainInitiative => "PHASE 2: INITIATIVE RIBBON",
-                CombatPhase.EndOfRound => "PHASE 3: END OF ROUND",
-                CombatPhase.BattleEnded => $"BATTLE ENDED ({combat.Outcome})",
-                _ => "COMBAT"
-            };
-        string ambushBadge = (combat.IsAmbushEx && combat.RoundNumber == 1) ? "  •  [OPENING AMBUSH EX!]" : string.Empty;
-        _phaseRoundLabel.Text = $"ROUND {combat.RoundNumber} (PAR {combat.ParRounds})  •  {phaseText}{ambushBadge}";
+        if (_lastCombat is not null && _lastGame is not null && _lastDb is not null)
+        {
+            RefreshAll(_lastCombat, _lastGame, _lastDb, _lastIsResolving);
+        }
+    }
 
-        // Live Initiative Ribbon + Glowing Chain Brackets from CombatEngine.PreviewRound
-        ClearContainer(_ribbonContainer);
-        RoundInitiativePreview preview = GameSession.Instance.Combat.PreviewRound(game, combat);
+    private void RefreshChromeOnly()
+    {
+        if (!_uiBuilt || _lastCombat is null || _lastGame is null || _lastDb is null)
+        {
+            return;
+        }
+
+        RoundInitiativePreview preview = ComputeInitiativePreview(_lastCombat, _lastGame);
         LastInitiativePreview = preview;
 
-        // Phase 1 Reserve Vent lead card
-        if (combat.QueuedReserveVent is { SkillId: not null } ventOrder &&
-            db.Skills.TryGetValue(ventOrder.SkillId, out SkillDefinition? ventSkill))
+        int speedMult = GameSession.Instance?.CombatSpeedMultiplier ?? 1;
+        (Color rimColor, bool pulseAlert) = _topStrip.Refresh(
+            _lastCombat,
+            _lastDb,
+            _vm,
+            preview,
+            CurrentUiState,
+            speedMult,
+            IsLogDrawerOpen);
+        _peripheralRim.SetRimState(rimColor, pulseAlert);
+        _peripheralRim.Visible = CurrentUiState != CombatUiState.BattleSummary;
+
+        // Bottom Chrome hides completely in Executing & BattleSummary so open stage >= 88% (target 93-96%!)
+        bool showBottom = CurrentUiState is CombatUiState.CommandRoot or CombatUiState.CommandSubDrawer or CombatUiState.TargetSelect or CombatUiState.QuickInspect;
+        _bottomChrome.Visible = showBottom;
+        _helpFooter.Visible = showBottom;
+
+        if (showBottom)
         {
-            CombatantState? ventActor = FormationRules.GetHeroAtSlot(combat, ventOrder.ActorSlotIndex);
-            var ventCard = new PanelContainer();
-            ventCard.AddThemeStyleboxOverride("panel", CreateBracketChipStyle(UiThemeFactory.DraconicAzure, true));
-            var vlbl = new Label
+            _commandDeck.Refresh(_lastCombat, _lastDb, _vm, CurrentUiState, _ventSafeguardActive, _manualReadyPromptActive);
+            if (IsExternalOverlayOpen())
             {
-                Text = $"[P1 VENT] {ventActor?.DisplayName ?? ventOrder.ActorId}\n{ventSkill.Name} (-{ventOrder.ReservedStrainCost}%)",
-                Modulate = UiThemeFactory.ParchmentLight
-            };
-            vlbl.AddThemeFontSizeOverride("font_size", 11);
-            ventCard.AddChild(vlbl);
-            _ribbonContainer.AddChild(ventCard);
-        }
-
-        // Group adjacent linked entries by ChainBracketId so glowing Chain Brackets frame linked allies!
-        var bracketLookup = new Dictionary<int, ComboBracketPreview>();
-        for (int b = 0; b < preview.ChainBrackets.Count; b++)
-        {
-            bracketLookup[preview.ChainBrackets[b].BracketId] = preview.ChainBrackets[b];
-        }
-
-        int i = 0;
-        while (i < preview.Ribbon.Count)
-        {
-            InitiativeRibbonEntry entry = preview.Ribbon[i];
-            if (entry.ChainBracketId is { } bid && bracketLookup.TryGetValue(bid, out ComboBracketPreview? bracket))
-            {
-                Color bracketCol = GetComboResolutionColor(bracket.HighestResolutionType);
-                var bracketOuter = new PanelContainer();
-                bracketOuter.AddThemeStyleboxOverride("panel", CreateBracketChipStyle(bracketCol, glowing: true));
-
-                var bVBox = new VBoxContainer();
-                bVBox.AddThemeConstantOverride("separation", 2);
-                bracketOuter.AddChild(bVBox);
-
-                var membersRow = new HBoxContainer();
-                membersRow.AddThemeConstantOverride("separation", 4);
-                bVBox.AddChild(membersRow);
-
-                while (i < preview.Ribbon.Count && preview.Ribbon[i].ChainBracketId == bid)
-                {
-                    membersRow.AddChild(CreateInitiativeCard(preview.Ribbon[i], db, inBracket: true));
-                    i++;
-                }
-
-                string comboTag = FormatBracketPreviewTag(bracket);
-                var comboLbl = new Label
-                {
-                    Text = comboTag,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Modulate = bracketCol.Lightened(0.32f)
-                };
-                comboLbl.AddThemeFontSizeOverride("font_size", 11);
-                bVBox.AddChild(comboLbl);
-
-                _ribbonContainer.AddChild(bracketOuter);
-            }
-            else
-            {
-                _ribbonContainer.AddChild(CreateInitiativeCard(entry, db, inBracket: false));
-                i++;
-            }
-        }
-
-        if (preview.ChainBrackets.Count > 0)
-        {
-            var names = preview.ChainBrackets.Select(FormatBracketPreviewTag);
-            _chainPreviewSummaryLabel.Text = string.Join("  |  ", names);
-            _chainPreviewSummaryLabel.Modulate = UiThemeFactory.AntiqueGoldBright;
-        }
-        else
-        {
-            _chainPreviewSummaryLabel.Text = "Adjacent Front-Row allies link automatically (0 foes between)";
-            _chainPreviewSummaryLabel.Modulate = UiThemeFactory.TextMuted;
-        }
-
-        // Prominent Dragon Strain Gauge (0–100% + Reserved preview)
-        StrainBand band = combat.CurrentStrainBand;
-        Color bandColor = UiThemeFactory.GetStrainBandColor(band);
-        _strainBar.Value = combat.ActiveStrain;
-        _strainBar.AddThemeStyleboxOverride("fill", UiThemeFactory.CreateHudBarStyle(bandColor));
-        _strainTickOverlay.ActiveStrain = combat.ActiveStrain;
-        _strainTickOverlay.ReservedStrain = combat.ReservedStrain;
-        _strainTickOverlay.QueueRedraw();
-
-        string resvText = combat.ReservedStrain > 0 ? $"  RESV -{combat.ReservedStrain}%" : string.Empty;
-        _strainValueLabel.Text = $"STRAIN {combat.ActiveStrain}%{resvText}  (AVAIL {combat.AvailableStrain}%)";
-        _strainValueLabel.Modulate = bandColor.Lightened(0.18f);
-
-        string dragonTag = combat.Dragon.IsActive
-            ? " [DRAGON ACTIVE]"
-            : (combat.Dragon.IsDrained ? " [DRAINED]" : string.Empty);
-        _strainBandLabel.Text = band switch
-        {
-            StrainBand.Harmonic => $"HARMONIC 0–49% (1.0x){dragonTag}",
-            StrainBand.ResonantOverdrive => $"OVERDRIVE 50–79% (+20% Dragon DMG){dragonTag}",
-            StrainBand.FeralBrink => $"FERAL BRINK 80–99% (+35% / PIERCE BARRIER!){dragonTag}",
-            StrainBand.OverburnBacklash => $"100% OVERBURN BACKLASH!{dragonTag}",
-            _ => "HARMONIC"
-        };
-        _strainBandLabel.Modulate = bandColor;
-
-        _speedButton.Text = $"{GameSession.Instance.CombatSpeedMultiplier}x [V]";
-        UpdateMathLogButtonStyle();
-    }
-
-    private void RefreshEnemyStrip(CombatState combat, GameState game, BalanceDatabase db, bool isResolvingRound)
-    {
-        ClearContainer(_enemyListContainer);
-
-        bool hasGolem = false;
-        for (int idx = 0; idx < combat.Enemies.Count; idx++)
-        {
-            CombatantState enemy = combat.Enemies[idx];
-            if (enemy.BossArchetype == BossArchetype.PracticeGolem)
-            {
-                hasGolem = true;
+                _commandDeck.SetFocusActive(false);
             }
 
-            if (!enemy.IsAlive)
-            {
-                continue;
-            }
+            bool targetingAlly = CurrentUiState == CombatUiState.TargetSelect &&
+                                 _pendingTargetGroup is TargetSelectionGroup.SingleAlly or TargetSelectionGroup.FrontAllies or TargetSelectionGroup.AllAllies or TargetSelectionGroup.Self;
+            _partyStrip.Refresh(
+                _lastCombat,
+                _lastDb,
+                _vm,
+                CurrentUiState,
+                SelectedFrontSlot,
+                SelectedAllySlot,
+                targetingAlly,
+                highlightVentSafeguard: _ventSafeguardActive);
 
-            db.Enemies.TryGetValue(enemy.DefinitionId, out EnemyDefinition? def);
-            bool isTarget = idx == SelectedEnemyIndex;
-
-            var card = new PanelContainer
-            {
-                MouseFilter = MouseFilterEnum.Stop
-            };
-            card.AddThemeStyleboxOverride("panel", CreateHudPanelStyle(
-                isTarget ? 0.94f : 0.80f,
-                isTarget ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.AntiqueGoldMuted));
-
-            var vbox = new VBoxContainer();
-            vbox.AddThemeConstantOverride("separation", 3);
-            card.AddChild(vbox);
-
-            // Header row (clickable button to select target!)
-            var hdrRow = new HBoxContainer();
-            hdrRow.AddThemeConstantOverride("separation", 4);
-            vbox.AddChild(hdrRow);
-
-            string targetPrefix = isTarget ? "▶ " : "";
-            string bossTag = enemy.IsBoss ? " [BOSS]" : string.Empty;
-            var selectBtn = new Button
-            {
-                Text = $"{targetPrefix}{enemy.DisplayName}{bossTag} Lv{enemy.Level}",
-                Alignment = HorizontalAlignment.Left,
-                SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                CustomMinimumSize = new Vector2(0.0f, 24.0f),
-                Disabled = isResolvingRound,
-                FocusMode = FocusModeEnum.All
-            };
-            selectBtn.AddThemeFontSizeOverride("font_size", 12);
-            if (isTarget)
-            {
-                selectBtn.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
-            }
-
-            int capturedIdx = idx;
-            selectBtn.Pressed += () =>
-            {
-                ProceduralAudioEngine.Instance?.PlayUiMove();
-                SelectEnemyTarget(capturedIdx);
-            };
-            hdrRow.AddChild(selectBtn);
-
-            if (enemy.FlatBarrierValue > 0)
-            {
-                var barrierBadge = new Label
-                {
-                    Text = $"SHIELD {enemy.FlatBarrierValue}",
-                    Modulate = new Color("#7EF0FF")
-                };
-                barrierBadge.AddThemeFontSizeOverride("font_size", 11);
-                hdrRow.AddChild(barrierBadge);
-            }
-
-            // HP Bar with Honest Phase Pips overlay
-            var hpBar = new ProgressBar
-            {
-                MinValue = 0.0,
-                MaxValue = Math.Max(1, enemy.EffectiveMaxHp),
-                Value = enemy.CurrentHp,
-                ShowPercentage = false,
-                CustomMinimumSize = new Vector2(0.0f, 16.0f)
-            };
-            hpBar.AddThemeStyleboxOverride("fill", UiThemeFactory.CreateHudBarStyle(new Color("#D64B4B")));
-            vbox.AddChild(hpBar);
-
-            if (def is not null && def.PhasePips.Count > 0)
-            {
-                var pipOverlay = new EnemyHpPipOverlay
-                {
-                    PhasePips = def.PhasePips,
-                    MouseFilter = MouseFilterEnum.Ignore
-                };
-                pipOverlay.SetAnchorsPreset(LayoutPreset.FullRect);
-                hpBar.AddChild(pipOverlay);
-            }
-
-            var hpOverlayLbl = new Label
-            {
-                Text = enemy.IsScanned
-                    ? $"HP {enemy.CurrentHp}/{enemy.EffectiveMaxHp}  (Phase {enemy.CurrentPhaseIndex + 1})"
-                    : $"HP {(int)Math.Ceiling(100.0 * enemy.CurrentHp / Math.Max(1, enemy.EffectiveMaxHp))}%  [Unscanned]",
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                MouseFilter = MouseFilterEnum.Ignore
-            };
-            hpOverlayLbl.SetAnchorsPreset(LayoutPreset.FullRect);
-            hpOverlayLbl.AddThemeFontSizeOverride("font_size", 11);
-            hpBar.AddChild(hpOverlayLbl);
-
-            // Disrupt Meter bar (shown for bosses, Practice Golem, or whenever > 0)
-            if (enemy.IsBoss || enemy.BossArchetype == BossArchetype.PracticeGolem || enemy.DisruptMeter > 0 || enemy.IsChargingUltimate)
-            {
-                var disruptRow = new HBoxContainer();
-                disruptRow.AddThemeConstantOverride("separation", 6);
-                vbox.AddChild(disruptRow);
-
-                string disruptTag = enemy.HasStatus(StatusId.StatusDisrupted)
-                    ? "DISRUPTED (+25%)"
-                    : (enemy.IsChargingUltimate ? "!! CHARGING !!" : $"Disrupt {enemy.DisruptMeter}/{enemy.DisruptThreshold}");
-                var dLbl = new Label
-                {
-                    Text = disruptTag,
-                    Modulate = enemy.IsChargingUltimate
-                        ? UiThemeFactory.StrainOverburn
-                        : (enemy.HasStatus(StatusId.StatusDisrupted) ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextMuted)
-                };
-                dLbl.AddThemeFontSizeOverride("font_size", 11);
-                disruptRow.AddChild(dLbl);
-
-                var dBar = new ProgressBar
-                {
-                    MinValue = 0.0,
-                    MaxValue = Math.Max(1, enemy.DisruptThreshold),
-                    Value = enemy.DisruptMeter,
-                    ShowPercentage = false,
-                    CustomMinimumSize = new Vector2(0.0f, 10.0f),
-                    SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                    SizeFlagsVertical = SizeFlags.ShrinkCenter
-                };
-                dBar.AddThemeStyleboxOverride("fill", UiThemeFactory.CreateHudBarStyle(UiThemeFactory.StrainOverburn));
-                disruptRow.AddChild(dBar);
-            }
-
-            // Active status pills on enemy
-            string statusLine = BuildCompactStatusString(enemy);
-            if (!string.IsNullOrEmpty(statusLine))
-            {
-                var stLbl = new Label
-                {
-                    Text = statusLine,
-                    Modulate = UiThemeFactory.StrainOverdrive,
-                    AutowrapMode = TextServer.AutowrapMode.WordSmart
-                };
-                stLbl.AddThemeFontSizeOverride("font_size", 11);
-                vbox.AddChild(stLbl);
-            }
-
-            // Scanned Elemental Affinities & Azure Rune Insight Pips
-            if (enemy.IsScanned && def is not null)
-            {
-                string elemSummary = FormatEnemyAffinities(enemy);
-                if (!string.IsNullOrEmpty(elemSummary))
-                {
-                    var elemLbl = new Label
-                    {
-                        Text = elemSummary,
-                        Modulate = UiThemeFactory.ParchmentWarm,
-                        AutowrapMode = TextServer.AutowrapMode.WordSmart
-                    };
-                    elemLbl.AddThemeFontSizeOverride("font_size", 11);
-                    vbox.AddChild(elemLbl);
-                }
-
-                IReadOnlyList<SkillInsightStatus> azureStatuses = SkillCodexEngine.GetEnemyAzureRuneStatuses(game, db, def);
-                if (azureStatuses.Count > 0)
-                {
-                    var parts = new List<string>(azureStatuses.Count);
-                    for (int a = 0; a < azureStatuses.Count; a++)
-                    {
-                        SkillInsightStatus st = azureStatuses[a];
-                        string sName = db.Skills.TryGetValue(st.SkillId, out SkillDefinition? sk) ? sk.Name : st.SkillId;
-                        parts.Add(st.IsLearned
-                            ? $"✦ {sName} [LEARNED]"
-                            : $"✦ {sName} ({st.CurrentPips}/{st.RequiredPips} Pips)");
-                    }
-
-                    var azureLbl = new Label
-                    {
-                        Text = "Azure Rune: " + string.Join(" | ", parts),
-                        Modulate = UiThemeFactory.DraconicAzure,
-                        AutowrapMode = TextServer.AutowrapMode.WordSmart
-                    };
-                    azureLbl.AddThemeFontSizeOverride("font_size", 11);
-                    vbox.AddChild(azureLbl);
-                }
-            }
-
-            _enemyListContainer.AddChild(card);
-        }
-
-        // Practice Golem Mode Switcher + Retreat button
-        _golemPanel.Visible = hasGolem;
-        if (hasGolem)
-        {
-            PracticeGolemMode activeMode = EnemyAi.ParsePracticeGolemMode(game.Haven.PracticeGolemMode);
-            _golemTelemetryLabel.Text =
-                $"TACTICS GOLEM ({activeMode})  •  Last Chain: {combat.RoundComboHitCounter} HIT / {combat.RoundComboDamageTotal} DMG";
-
-            ClearContainer(_golemButtonsRow);
-            (string ModeId, string Label)[] modes =
-            [
-                ("neutral", "Neutral"),
-                ("counter_tester", "Counter"),
-                ("flat_barrier_100", "Barrier 100"),
-                ("disrupt_test", "Disrupt")
-            ];
-
-            for (int m = 0; m < modes.Length; m++)
-            {
-                string modeId = modes[m].ModeId;
-                bool active = EnemyAi.ParsePracticeGolemMode(modeId) == activeMode;
-                var mBtn = new Button
-                {
-                    Text = modes[m].Label,
-                    Disabled = isResolvingRound,
-                    FocusMode = FocusModeEnum.All,
-                    CustomMinimumSize = new Vector2(0.0f, 24.0f)
-                };
-                mBtn.AddThemeFontSizeOverride("font_size", 11);
-                if (active)
-                {
-                    mBtn.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
-                }
-
-                mBtn.Pressed += () =>
-                {
-                    ProceduralAudioEngine.Instance?.PlayUiMove();
-                    PracticeGolemModeChanged?.Invoke(modeId);
-                };
-                _golemButtonsRow.AddChild(mBtn);
-            }
-
-            var retreatBtn = new Button
-            {
-                Text = "Retreat",
-                Disabled = isResolvingRound,
-                FocusMode = FocusModeEnum.All,
-                CustomMinimumSize = new Vector2(0.0f, 24.0f)
-            };
-            retreatBtn.AddThemeFontSizeOverride("font_size", 11);
-            retreatBtn.AddThemeColorOverride("font_color", UiThemeFactory.StrainFeral);
-            retreatBtn.Pressed += () =>
-            {
-                ProceduralAudioEngine.Instance?.PlayUiCancel();
-                PracticeRetreatRequested?.Invoke();
-            };
-            _golemButtonsRow.AddChild(retreatBtn);
+            UpdateFooterDisplay();
         }
     }
 
-    private void RefreshPartyStrip(CombatState combat, GameState game, BalanceDatabase db, bool isResolvingRound)
+    private bool IsDebugOverlayOpen()
     {
-        ClearContainer(_frontPartyList);
-        ClearContainer(_backPartyList);
-
-        MealBuffSpec meal = HeroStatCalculator.GetActiveMealBuffs(db, game, combat);
-        IReadOnlyList<ExTurnEvaluation> exEvals = ExTurnCalculator.EvaluateFrontRowSpeedExTurns(combat, meal.AllStatsMult);
-        var exByHeroId = new Dictionary<string, ExTurnEvaluation>(StringComparer.Ordinal);
-        for (int e = 0; e < exEvals.Count; e++)
+        if (!IsInsideTree())
         {
-            exByHeroId[exEvals[e].HeroId] = exEvals[e];
+            return false;
         }
 
-        _swapModeHintLabel.Text = _swapSourceSlot >= 0
-            ? $"SWAP ACTIVE (Slot {_swapSourceSlot}): Click target slot ✓ or [Esc] Cancel"
-            : "Click ⇄ for 0-Cost Row Swap (Phase 0)";
-        _swapModeHintLabel.Modulate = _swapSourceSlot >= 0 ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.DraconicAzure;
-
-        for (int slot = 0; slot < 6; slot++)
+        if (GetTree()?.CurrentScene is MainController main)
         {
-            CombatantState? hero = FormationRules.GetHeroAtSlot(combat, slot);
-            if (hero is null)
+            if (main.DebugOverlay is not null &&
+                GodotObject.IsInstanceValid(main.DebugOverlay) &&
+                main.DebugOverlay.IsOpen)
             {
-                continue;
+                return true;
             }
 
-            bool isFront = slot <= 2;
-            bool isSelected = isFront && slot == SelectedFrontSlot;
-            bool isSwapSource = slot == _swapSourceSlot;
-            bool canSwapHere = !isResolvingRound &&
-                               combat.Phase == CombatPhase.CommandInput &&
-                               !hero.IsMerged &&
-                               (_swapSourceSlot < 0 || FormationRules.CanSwapSlots(combat, _swapSourceSlot, slot));
-
-            var card = new PanelContainer();
-            Color borderCol = isSwapSource
-                ? UiThemeFactory.DraconicAzure
-                : (isSelected ? UiThemeFactory.AntiqueGoldBright : (isFront ? UiThemeFactory.AntiqueGoldMuted : new Color("#3A4F6B")));
-            card.AddThemeStyleboxOverride("panel", CreateCompactCardStyle(isSelected, borderCol, isFront));
-
-            var row = new HBoxContainer();
-            row.AddThemeConstantOverride("separation", 6);
-            card.AddChild(row);
-
-            // Portrait card (ProceduralSpriteFactory.GetPortraitCard w/ Nearest)
-            string expr = !hero.IsAlive
-                ? "damaged"
-                : ((double)hero.CurrentHp / Math.Max(1, hero.EffectiveMaxHp) < 0.35 ? "damaged" : (hero.IsDragon ? "determined" : "neutral"));
-            var portrait = new TextureRect
+            if (main.ActiveOverlay is not null &&
+                GodotObject.IsInstanceValid(main.ActiveOverlay) &&
+                main.ActiveOverlay.IsOverlayOpen)
             {
-                Texture = ProceduralSpriteFactory.GetPortraitCard(hero.DefinitionId, db, expr),
-                CustomMinimumSize = new Vector2(30.0f, 30.0f),
-                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
-            };
-            ProceduralSpriteFactory.ApplyNearestFilter(portrait);
-            row.AddChild(portrait);
-
-            // Name + Status + Queued Order Column
-            var infoCol = new VBoxContainer
-            {
-                SizeFlagsHorizontal = SizeFlags.ExpandFill
-            };
-            infoCol.AddThemeConstantOverride("separation", 1);
-            row.AddChild(infoCol);
-
-            var topLine = new HBoxContainer();
-            topLine.AddThemeConstantOverride("separation", 4);
-            infoCol.AddChild(topLine);
-
-            string slotPrefix = isFront ? $"F{slot}" : $"B{slot}";
-            string formBadge = hero.IsDragon ? " [DRG]" : (hero.IsMerged ? " [MRG]" : string.Empty);
-            var nameBtn = new Button
-            {
-                Text = $"{slotPrefix} {hero.DisplayName}{formBadge}",
-                Flat = true,
-                Alignment = HorizontalAlignment.Left,
-                CustomMinimumSize = new Vector2(104.0f, 18.0f),
-                Disabled = !isFront || isResolvingRound || !hero.IsAlive || hero.IsMerged,
-                FocusMode = isFront ? FocusModeEnum.All : FocusModeEnum.None
-            };
-            nameBtn.AddThemeFontSizeOverride("font_size", 12);
-            nameBtn.AddThemeColorOverride("font_color", !hero.IsAlive
-                ? UiThemeFactory.StrainFeral
-                : (isSelected ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextLight));
-            int capturedSlot = slot;
-            nameBtn.Pressed += () =>
-            {
-                ProceduralAudioEngine.Instance?.PlayUiMove();
-                SelectFrontSlot(capturedSlot);
-            };
-            topLine.AddChild(nameBtn);
-
-            // EX-Turn indicator
-            if (isFront && hero.IsAlive && !hero.IsMerged)
-            {
-                if (exByHeroId.TryGetValue(hero.Id, out ExTurnEvaluation? exEval) && exEval.EarnsExTurn)
-                {
-                    var exLbl = new Label
-                    {
-                        Text = "EX RDY",
-                        Modulate = UiThemeFactory.AntiqueGoldBright
-                    };
-                    exLbl.AddThemeFontSizeOverride("font_size", 10);
-                    topLine.AddChild(exLbl);
-                }
-                else if (hero.ExCooldownRounds > 0)
-                {
-                    var exCd = new Label
-                    {
-                        Text = "EX CD",
-                        Modulate = UiThemeFactory.TextMuted
-                    };
-                    exCd.AddThemeFontSizeOverride("font_size", 10);
-                    topLine.AddChild(exCd);
-                }
-            }
-
-            // Queued order chip on Front slots, or CP Regen tag on Back slots
-            string orderText;
-            Color orderColor;
-            if (isFront)
-            {
-                CombatOrder? q = combat.QueuedFrontOrders[slot];
-                if (hero.IsMerged)
-                {
-                    orderText = "[Merged w/ Kael]";
-                    orderColor = UiThemeFactory.DraconicAzure;
-                }
-                else if (!hero.IsAlive)
-                {
-                    orderText = "[KO]";
-                    orderColor = UiThemeFactory.StrainFeral;
-                }
-                else if (q is null)
-                {
-                    orderText = "[Unassigned]";
-                    orderColor = UiThemeFactory.TextMuted;
-                }
-                else
-                {
-                    orderText = $"[{FormatShortOrder(q, db)}]";
-                    orderColor = UiThemeFactory.HpGreen;
-                }
-            }
-            else
-            {
-                bool isVenting = combat.QueuedReserveVent is { ActorSlotIndex: var vSlot } && vSlot == slot;
-                orderText = isVenting
-                    ? "[P1 VENT QUEUED]"
-                    : $"CP +{(int)Math.Round(hero.BackRowCpRate * 100)}% AP";
-                orderColor = isVenting ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.DraconicAzure;
-            }
-
-            var ordLbl = new Label
-            {
-                Text = orderText,
-                Modulate = orderColor,
-                SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                ClipText = true
-            };
-            ordLbl.AddThemeFontSizeOverride("font_size", 11);
-            topLine.AddChild(ordLbl);
-
-            // Second line: Compact HP / AP bars + Status badges
-            var barsRow = new HBoxContainer();
-            barsRow.AddThemeConstantOverride("separation", 6);
-            infoCol.AddChild(barsRow);
-
-            barsRow.AddChild(CreateMiniMeter($"HP {hero.CurrentHp}/{hero.EffectiveMaxHp}", hero.CurrentHp, hero.EffectiveMaxHp, UiThemeFactory.HpGreen));
-            barsRow.AddChild(CreateMiniMeter($"AP {hero.CurrentAp}/{hero.MaxAp}", hero.CurrentAp, hero.MaxAp, UiThemeFactory.ApBlue));
-
-            string statusBadges = BuildCompactStatusString(hero);
-            if (!string.IsNullOrEmpty(statusBadges))
-            {
-                var stLbl = new Label
-                {
-                    Text = statusBadges,
-                    Modulate = UiThemeFactory.AntiqueGoldBright,
-                    ClipText = true
-                };
-                stLbl.AddThemeFontSizeOverride("font_size", 10);
-                barsRow.AddChild(stLbl);
-            }
-
-            // 1-Click Zero-Cost Swap Button (⇄ / ✓)
-            var swapBtn = new Button
-            {
-                Text = isSwapSource ? "✕" : (_swapSourceSlot >= 0 ? "✓" : "⇄"),
-                CustomMinimumSize = new Vector2(30.0f, 28.0f),
-                Disabled = !canSwapHere,
-                FocusMode = FocusModeEnum.All,
-                TooltipText = hero.IsMerged
-                    ? "Cannot swap a Merged Bond partner while transformed."
-                    : (_swapSourceSlot >= 0 ? $"Swap Slot {_swapSourceSlot} <-> Slot {slot} (0 AP, Free)" : $"Swap {hero.DisplayName} with another Front/Back hero (0 AP, Free)")
-            };
-            swapBtn.AddThemeFontSizeOverride("font_size", 12);
-            if (isSwapSource || (_swapSourceSlot >= 0 && canSwapHere))
-            {
-                swapBtn.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
-            }
-
-            swapBtn.Pressed += () => OnSwapButtonPressed(capturedSlot);
-            row.AddChild(swapBtn);
-
-            if (isFront)
-            {
-                _frontPartyList.AddChild(card);
-            }
-            else
-            {
-                _backPartyList.AddChild(card);
+                return true;
             }
         }
+
+        return false;
     }
 
-    private void RefreshCommandDeck(CombatState combat, GameState game, BalanceDatabase db, bool isResolvingRound)
+    private bool IsExternalOverlayOpen()
     {
-        CombatantState? hero = FormationRules.GetHeroAtSlot(combat, SelectedFrontSlot);
-        bool canCommand = !isResolvingRound &&
-                          combat.Phase == CombatPhase.CommandInput &&
-                          combat.Outcome == CombatOutcome.Ongoing &&
-                          hero is not null &&
-                          hero.IsAlive &&
-                          !hero.IsMerged;
-
-        // Formation Switcher (Free 0 AP Phase 0 Action)
-        ClearContainer(_formationBar);
-        FormationType[] formations =
-        [
-            FormationType.Standard,
-            FormationType.Vanguard,
-            FormationType.Bulwark,
-            FormationType.Relay,
-            FormationType.Sanctum
-        ];
-
-        for (int f = 0; f < formations.Length; f++)
+        if (_externalModalOpen || IsDebugOverlayOpen())
         {
-            FormationType form = formations[f];
-            bool active = combat.ActiveFormation == form;
-            var fBtn = new Button
-            {
-                Text = FormationRules.GetDisplayName(form),
-                Disabled = isResolvingRound || combat.Phase != CombatPhase.CommandInput,
-                FocusMode = FocusModeEnum.All,
-                SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                CustomMinimumSize = new Vector2(0.0f, 28.0f),
-                TooltipText = GetFormationTooltip(form)
-            };
-            fBtn.AddThemeFontSizeOverride("font_size", 11);
-            if (active)
-            {
-                fBtn.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
-                fBtn.AddThemeStyleboxOverride("normal", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.AntiqueGold));
-            }
-
-            FormationType capturedForm = form;
-            fBtn.Pressed += () =>
-            {
-                ProceduralAudioEngine.Instance?.PlayUiMove();
-                FormationSwitchRequested?.Invoke(capturedForm);
-            };
-            _formationBar.AddChild(fBtn);
+            return true;
         }
 
-        _scanButton.Disabled = isResolvingRound || combat.Phase != CombatPhase.CommandInput || SelectedEnemyIndex < 0;
-
-        // Target labels
-        string enemyTargetName = (SelectedEnemyIndex >= 0 && SelectedEnemyIndex < combat.Enemies.Count)
-            ? combat.Enemies[SelectedEnemyIndex].DisplayName
-            : "--";
-        _targetCycleButton.Text = $"Foe: {Truncate(enemyTargetName, 14)}";
-        _targetCycleButton.Disabled = isResolvingRound;
-
-        CombatantState? allyTarget = FormationRules.GetHeroAtSlot(combat, SelectedAllySlot);
-        _allyTargetCycleButton.Text = $"Ally: {Truncate(allyTarget?.DisplayName ?? "--", 10)}";
-        _allyTargetCycleButton.Disabled = isResolvingRound;
-
-        // Active Front Hero Header
-        if (hero is not null)
+        if (IsInsideTree() &&
+            GetParent()?.GetNodeOrNull<AspectLoomModalController>("AspectLoomModal") is { IsOpen: true } siblingLoom &&
+            GodotObject.IsInstanceValid(siblingLoom))
         {
-            MealBuffSpec meal = HeroStatCalculator.GetActiveMealBuffs(db, game, combat);
-            int effAgl = ExTurnCalculator.ComputeCombatEffectiveAgl(hero, combat, meal.AllStatsMult);
-            HeroDefinition? hDef = db.Heroes.TryGetValue(hero.DefinitionId, out HeroDefinition? hd) ? hd : null;
-            string fixedElem = hDef is not null && hDef.FixedElements.Count > 0
-                ? string.Join("/", hDef.FixedElements)
-                : "Phys";
-            _activeHeroHeaderLabel.Text = $"F{SelectedFrontSlot} {hero.DisplayName} ({fixedElem})  •  EffAGL {effAgl}";
-        }
-        else
-        {
-            _activeHeroHeaderLabel.Text = "No active Front-Row hero selected";
+            return true;
         }
 
-        // Rebuild Command Content
-        ClearContainer(_commandContentBox);
-        _defaultCommandButton = null;
-        _subPanelBackButton = null;
+        return false;
+    }
 
-        if (!canCommand || hero is null)
+    private void ApplyInteractiveFocusActive(bool allowFocus)
+    {
+        if (!_uiBuilt)
         {
-            var waitLbl = new Label
-            {
-                Text = isResolvingRound
-                    ? "Executing round actions..."
-                    : "Select a living, unmerged Front-Row hero (F0–F2) to queue orders.",
-                Modulate = UiThemeFactory.TextMuted
-            };
-            waitLbl.AddThemeFontSizeOverride("font_size", 13);
-            _commandContentBox.AddChild(waitLbl);
             return;
         }
 
-        switch (_subMode)
+        _commandDeck.SetFocusActive(allowFocus && CurrentUiState == CombatUiState.CommandRoot);
+        _battleSummary.SetFocusActive(allowFocus && CurrentUiState == CombatUiState.BattleSummary);
+        if (!allowFocus)
         {
-            case CommandSubMode.Root:
-                BuildRootCommandGrid(combat, game, db, hero);
-                break;
-            case CommandSubMode.Skills:
-                BuildSkillsSubPanel(combat, game, db, hero);
-                break;
-            case CommandSubMode.KithArt:
-                BuildKithArtSubPanel(combat, game, db, hero);
-                break;
-            case CommandSubMode.Items:
-                BuildItemsSubPanel(combat, game, db, hero);
-                break;
+            _subDrawer.SetRowsFocusActive(false);
+            _tacticsDrawer.SetFocusActive(false);
+        }
+        else if (CurrentUiState == CombatUiState.CommandSubDrawer)
+        {
+            if (_activeSubDrawerMode == CombatSubDrawerMode.Tactics)
+            {
+                _tacticsDrawer.SetFocusActive(true);
+            }
+            else if (_activeSubDrawerMode != CombatSubDrawerMode.None)
+            {
+                _subDrawer.SetRowsFocusActive(true);
+            }
         }
     }
 
-    private void BuildRootCommandGrid(CombatState combat, GameState game, BalanceDatabase db, CombatantState hero)
+    private RoundInitiativePreview ComputeInitiativePreview(CombatState combat, GameState game)
     {
-        var grid = new GridContainer { Columns = 3 };
-        grid.AddThemeConstantOverride("h_separation", 6);
-        grid.AddThemeConstantOverride("v_separation", 6);
-        _commandContentBox.AddChild(grid);
-
-        bool isKael = string.Equals(hero.DefinitionId, HeroStatCalculator.KaelHeroId, StringComparison.Ordinal);
-
-        // 1. Attack
-        Button atkBtn = CreateCommandButton("Attack", "Basic physical strike on targeted enemy (0 AP)", UiThemeFactory.TextLight);
-        atkBtn.Pressed += () => QueueSimpleOrder(new CombatOrder
+        CombatEngine? engine = GameSession.Instance?.Combat;
+        if (engine is null)
         {
-            ActionType = CombatActionType.Attack,
-            TargetIndex = SelectedEnemyIndex
-        });
-        grid.AddChild(atkBtn);
-        _defaultCommandButton = atkBtn;
-
-        // 2. Skills (Base + Open Codex or Dragon Skills)
-        string skillsTitle = hero.IsDragon ? "Dragon Arts" : "Skills & Codex";
-        Button sklBtn = CreateCommandButton(skillsTitle, "Use innate skills, Open Party Codex skills, or active Dragon/Hybrid Arts", UiThemeFactory.ApBlue);
-        sklBtn.Pressed += () =>
-        {
-            ProceduralAudioEngine.Instance?.PlayUiMove();
-            _subMode = CommandSubMode.Skills;
-            RefreshCommandDeck(combat, game, db, _lastIsResolving);
-            GrabDefaultCommandFocus();
-        };
-        grid.AddChild(sklBtn);
-
-        // 3. Kith Art (Fixed-Element Strain Siphon!)
-        string kithLabel = isKael ? "Kith / Spark" : "Kith Art (Strain)";
-        Button kithBtn = CreateCommandButton(
-            kithLabel,
-            isKael
-                ? "Kael generates Dragon Strain via Aspect Loom or Resonance Spark (+15% Strain)"
-                : "Fixed-Element Strain Siphon (0 AP, consumes Battle Strain even while Kael is human!)",
-            UiThemeFactory.StrainOverdrive);
-        kithBtn.Pressed += () =>
-        {
-            ProceduralAudioEngine.Instance?.PlayUiMove();
-            _subMode = CommandSubMode.KithArt;
-            RefreshCommandDeck(combat, game, db, _lastIsResolving);
-            GrabDefaultCommandFocus();
-        };
-        grid.AddChild(kithBtn);
-
-        // 4. Dragon Loom / Revert (Kael) OR Guard & Observe
-        if (isKael)
-        {
-            if (hero.IsDragon && combat.Dragon.IsActive)
-            {
-                Button revBtn = CreateCommandButton(
-                    "Revert (+25% DEF)",
-                    "Voluntary 0-AP Revert to Human Form with +25% DEF/MDEF defensive stance and safe Bond partner un-merge.",
-                    UiThemeFactory.DraconicAzure);
-                revBtn.Pressed += () => QueueSimpleOrder(new CombatOrder { ActionType = CombatActionType.Revert });
-                grid.AddChild(revBtn);
-            }
-            else
-            {
-                bool drained = combat.Dragon.IsDrained || hero.HasStatus(StatusId.StatusDrained);
-                Button loomBtn = CreateCommandButton(
-                    drained ? "Dragon [DRAINED]" : "Dragon Loom",
-                    drained
-                        ? "Kael is Drained from Overburn and cannot transform again until resting."
-                        : "Open 3-Slot Modular Aspect Loom (Chassis x Affinity x Catalyst + 5 Bond Hybrids)",
-                    drained ? UiThemeFactory.TextDisabled : UiThemeFactory.DraconicAzure);
-                loomBtn.Disabled = false; // Allow opening modal even when Drained so player can inspect exact disabled reasons!
-                loomBtn.Pressed += () =>
-                {
-                    ProceduralAudioEngine.Instance?.PlayUiConfirm();
-                    OpenAspectLoomRequested?.Invoke();
-                };
-                grid.AddChild(loomBtn);
-            }
-        }
-        else
-        {
-            Button clearBtn = CreateCommandButton("Clear Order", "Clear this hero's queued Phase 0 order & release any reserved Strain", UiThemeFactory.TextMuted);
-            clearBtn.Disabled = combat.QueuedFrontOrders[SelectedFrontSlot] is null;
-            clearBtn.Pressed += () =>
-            {
-                ProceduralAudioEngine.Instance?.PlayUiCancel();
-                FrontOrderCleared?.Invoke(SelectedFrontSlot);
-            };
-            grid.AddChild(clearBtn);
+            return new RoundInitiativePreview();
         }
 
-        // 5. Guard & Observe (50% mitigation + Azure Rune Insight Pips!)
-        Button guardBtn = CreateCommandButton(
-            "Guard & Observe",
-            "Mitigates 50% incoming damage AND grants +1 Azure Rune Insight Pip when foes cast learnable skills!",
-            UiThemeFactory.AntiqueGoldBright);
-        guardBtn.Pressed += () => QueueSimpleOrder(new CombatOrder { ActionType = CombatActionType.Guard });
-        grid.AddChild(guardBtn);
+        // Snapshot live queued orders so we can project full Turn-1 speed order (including unqueued Front heroes)
+        // and clean real-order Chain Brackets non-mutatingly without touching ReservedStrain.
+        CombatOrder? saved0 = combat.QueuedFrontOrders[0];
+        CombatOrder? saved1 = combat.QueuedFrontOrders[1];
+        CombatOrder? saved2 = combat.QueuedFrontOrders[2];
+        CombatOrder?[] realOrders = [saved0, saved1, saved2];
+        var realOrderedActors = new HashSet<string>(StringComparer.Ordinal);
+        bool usedPlaceholder = false;
 
-        // 6. Item (Consumables + Caught Fish)
-        Button itemBtn = CreateCommandButton("Item / Fish", "Use combat consumables or caught fish from inventory on selected ally", UiThemeFactory.HpGreen);
-        itemBtn.Pressed += () =>
+        try
         {
-            ProceduralAudioEngine.Instance?.PlayUiMove();
-            _subMode = CommandSubMode.Items;
-            RefreshCommandDeck(combat, game, db, _lastIsResolving);
-            GrabDefaultCommandFocus();
-        };
-        grid.AddChild(itemBtn);
-
-        // Secondary utility row: Flee (non-boss) + Clear Order (for Kael)
-        var footRow = new HBoxContainer();
-        footRow.AddThemeConstantOverride("separation", 6);
-        _commandContentBox.AddChild(footRow);
-
-        bool isBossPack = db.EncounterPacks.TryGetValue(combat.EncounterPackId, out EncounterPackDefinition? pack) && pack.IsBossEncounter;
-        var fleeBtn = new Button
-        {
-            Text = isBossPack ? "Flee (Boss Locked)" : "Flee",
-            Disabled = isBossPack,
-            CustomMinimumSize = new Vector2(126.0f, 26.0f),
-            FocusMode = FocusModeEnum.All,
-            TooltipText = isBossPack ? "Cannot flee from a Boss encounter." : "Withdraw safely from battle."
-        };
-        fleeBtn.AddThemeFontSizeOverride("font_size", 12);
-        fleeBtn.Pressed += () => QueueSimpleOrder(new CombatOrder { ActionType = CombatActionType.Flee });
-        footRow.AddChild(fleeBtn);
-
-        if (isKael && combat.QueuedFrontOrders[SelectedFrontSlot] is not null)
-        {
-            var clearKaelBtn = new Button
-            {
-                Text = "Clear Kael Order",
-                CustomMinimumSize = new Vector2(130.0f, 26.0f),
-                FocusMode = FocusModeEnum.All
-            };
-            clearKaelBtn.AddThemeFontSizeOverride("font_size", 12);
-            clearKaelBtn.Pressed += () =>
-            {
-                ProceduralAudioEngine.Instance?.PlayUiCancel();
-                FrontOrderCleared?.Invoke(SelectedFrontSlot);
-            };
-            footRow.AddChild(clearKaelBtn);
-        }
-
-        // Show currently queued order description if any
-        CombatOrder? existing = combat.QueuedFrontOrders[SelectedFrontSlot];
-        if (existing is not null)
-        {
-            var queuedLbl = new Label
-            {
-                Text = $"Queued: {FormatShortOrder(existing, db)}",
-                Modulate = UiThemeFactory.HpGreen,
-                SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
-            queuedLbl.AddThemeFontSizeOverride("font_size", 12);
-            footRow.AddChild(queuedLbl);
-        }
-    }
-
-    private void BuildSkillsSubPanel(CombatState combat, GameState game, BalanceDatabase db, CombatantState hero)
-    {
-        AddSubPanelHeader(hero.IsDragon ? "DRAGON / HYBRID ARTS" : "BASE & OPEN CODEX SKILLS", combat, game, db);
-
-        IReadOnlyList<string> skillIds = (hero.IsDragon && combat.Dragon.IsActive)
-            ? combat.Dragon.ActiveDragonSkillIds
-            : SkillCodexEngine.GetHeroAvailableCombatSkills(game, db, hero.DefinitionId);
-
-        int existingReservedBySlot = combat.QueuedFrontOrders[SelectedFrontSlot]?.ReservedStrainCost ?? 0;
-        int effectiveAvailStrain = combat.AvailableStrain + existingReservedBySlot;
-
-        for (int i = 0; i < skillIds.Count; i++)
-        {
-            if (!db.Skills.TryGetValue(skillIds[i], out SkillDefinition? skill))
-            {
-                continue;
-            }
-
-            IReadOnlyList<ElementType> elems = ComboResolver.GetEffectiveSkillElements(skill, hero, combat.Dragon);
-            string elemStr = string.Join("+", elems);
-            int cd = hero.SkillCooldowns.TryGetValue(skill.Id, out int rem) ? rem : 0;
-            bool enoughAp = hero.CurrentAp >= skill.ApCost;
-            bool enoughStrain = skill.StrainCost <= 0 || effectiveAvailStrain >= skill.StrainCost;
-            bool usable = cd == 0 && enoughAp && enoughStrain;
-
-            string costStr = skill.StrainCost > 0
-                ? $"{skill.StrainCost}% Strain"
-                : (skill.StrainGain > 0 ? $"{skill.ApCost} AP / +{skill.StrainGain}% Strain" : $"{skill.ApCost} AP");
-            string tags = BuildSkillTags(skill);
-            string reason = !usable
-                ? (cd > 0 ? $" [CD {cd}t]" : (!enoughAp ? $" [Need {skill.ApCost} AP]" : $" [Need {skill.StrainCost}% Strain]"))
-                : string.Empty;
-
-            Color elemCol = elems.Count > 0 ? UiThemeFactory.GetElementColor(elems[0]) : UiThemeFactory.TextLight;
-            var btn = new Button
-            {
-                Text = $"{skill.Name} [{elemStr}] • {costStr}{tags}{reason}",
-                Alignment = HorizontalAlignment.Left,
-                Disabled = !usable,
-                FocusMode = FocusModeEnum.All,
-                CustomMinimumSize = new Vector2(0.0f, 30.0f),
-                TooltipText = skill.Description ?? skill.Name
-            };
-            btn.AddThemeFontSizeOverride("font_size", 12);
-            if (usable)
-            {
-                btn.AddThemeColorOverride("font_color", elemCol);
-            }
-
-            string capturedSkillId = skill.Id;
-            TargetScope capturedScope = skill.TargetScope;
-            btn.Pressed += () => QueueSkillOrder(capturedSkillId, capturedScope, CombatActionType.Skill, combat);
-            _commandContentBox.AddChild(btn);
-            _defaultCommandButton ??= usable ? btn : null;
-        }
-    }
-
-    private void BuildKithArtSubPanel(CombatState combat, GameState game, BalanceDatabase db, CombatantState hero)
-    {
-        AddSubPanelHeader("KITH ART — FIXED-ELEMENT STRAIN SIPHON (0 AP)", combat, game, db);
-
-        HeroRuntimeState? heroRuntime = game.Party.GetHero(hero.DefinitionId);
-        IReadOnlyList<SkillDefinition> kithArts = heroRuntime is not null
-            ? KithResonanceEngine.GetHeroKithArts(db, heroRuntime)
-            : [];
-
-        if (kithArts.Count == 0)
-        {
-            // Kael generates Strain via Resonance Spark / Aspect Loom
-            var note = new Label
-            {
-                Text = "Kael fuels Battle Strain via Dragon Loom or Resonance Spark (+15% Strain, capped at 95% in human form) so his companions can siphon it!",
-                AutowrapMode = TextServer.AutowrapMode.WordSmart,
-                Modulate = UiThemeFactory.ParchmentWarm
-            };
-            note.AddThemeFontSizeOverride("font_size", 12);
-            _commandContentBox.AddChild(note);
-
-            if (!hero.IsDragon && db.Skills.TryGetValue("skill_kael_resonance_spark", out SkillDefinition? spark))
-            {
-                bool enoughAp = hero.CurrentAp >= spark.ApCost;
-                var sparkBtn = new Button
-                {
-                    Text = $"{spark.Name} [Physical] • {spark.ApCost} AP • +15% Strain (Safe Human Cap 95%)",
-                    Alignment = HorizontalAlignment.Left,
-                    Disabled = !enoughAp,
-                    FocusMode = FocusModeEnum.All,
-                    CustomMinimumSize = new Vector2(0.0f, 34.0f),
-                    TooltipText = spark.Description ?? spark.Name
-                };
-                sparkBtn.AddThemeFontSizeOverride("font_size", 12);
-                sparkBtn.AddThemeColorOverride("font_color", UiThemeFactory.StrainOverdrive);
-                sparkBtn.Pressed += () => QueueSkillOrder(spark.Id, spark.TargetScope, CombatActionType.Skill, combat);
-                _commandContentBox.AddChild(sparkBtn);
-                _defaultCommandButton = enoughAp ? sparkBtn : null;
-            }
-
-            return;
-        }
-
-        int existingReservedBySlot = combat.QueuedFrontOrders[SelectedFrontSlot]?.ReservedStrainCost ?? 0;
-        int effectiveAvailStrain = combat.AvailableStrain + existingReservedBySlot;
-
-        for (int i = 0; i < kithArts.Count; i++)
-        {
-            SkillDefinition kith = kithArts[i];
-            IReadOnlyList<ElementType> fixedElems = KithResonanceEngine.GetFixedSkillElements(db, hero.DefinitionId, kith);
-            string elemStr = string.Join("+", fixedElems);
-            int cd = hero.SkillCooldowns.TryGetValue(kith.Id, out int rem) ? rem : 0;
-            bool enoughStrain = effectiveAvailStrain >= kith.StrainCost;
-            bool usable = cd == 0 && enoughStrain;
-            string reason = !usable
-                ? (cd > 0 ? $" [CD {cd}t]" : $" [Need {kith.StrainCost}% Strain; Avail {effectiveAvailStrain}%]")
-                : string.Empty;
-
-            Color elemCol = fixedElems.Count > 0 ? UiThemeFactory.GetElementColor(fixedElems[0]) : UiThemeFactory.StrainOverdrive;
-            var btn = new Button
-            {
-                Text = $"{kith.Name} [Fixed: {elemStr}] • -{kith.StrainCost}% Strain • 0 AP{BuildSkillTags(kith)}{reason}",
-                Alignment = HorizontalAlignment.Left,
-                Disabled = !usable,
-                FocusMode = FocusModeEnum.All,
-                CustomMinimumSize = new Vector2(0.0f, 36.0f),
-                TooltipText = kith.Description ?? kith.Name
-            };
-            btn.AddThemeFontSizeOverride("font_size", 12);
-            if (usable)
-            {
-                btn.AddThemeColorOverride("font_color", elemCol);
-            }
-
-            string capturedId = kith.Id;
-            TargetScope capturedScope = kith.TargetScope;
-            btn.Pressed += () => QueueSkillOrder(capturedId, capturedScope, CombatActionType.KithArt, combat);
-            _commandContentBox.AddChild(btn);
-
-            if (!string.IsNullOrWhiteSpace(kith.Description))
-            {
-                var desc = new Label
-                {
-                    Text = kith.Description,
-                    Modulate = UiThemeFactory.TextMuted,
-                    AutowrapMode = TextServer.AutowrapMode.WordSmart
-                };
-                desc.AddThemeFontSizeOverride("font_size", 11);
-                _commandContentBox.AddChild(desc);
-            }
-
-            _defaultCommandButton ??= usable ? btn : null;
-        }
-    }
-
-    private void BuildItemsSubPanel(CombatState combat, GameState game, BalanceDatabase db, CombatantState hero)
-    {
-        AddSubPanelHeader("COMBAT CONSUMABLES & CAUGHT FISH (Targets Selected Ally)", combat, game, db);
-
-        var items = new List<(string ItemId, string Name, string EffectDesc, int RemainingStock)>();
-
-        foreach (var kvp in game.Party.Inventory.OrderBy(k => k.Key, StringComparer.Ordinal))
-        {
-            if (kvp.Value <= 0)
-            {
-                continue;
-            }
-
-            string itemId = kvp.Key;
-            int alreadyQueuedOtherSlots = 0;
             for (int s = 0; s < 3; s++)
             {
-                if (s == SelectedFrontSlot) continue;
-                if (combat.QueuedFrontOrders[s] is { ActionType: CombatActionType.Item } o &&
-                    string.Equals(o.ItemId, itemId, StringComparison.Ordinal))
+                CombatantState? fh = FormationRules.GetHeroAtSlot(combat, s);
+                if (fh is null || !fh.IsAlive || fh.IsMerged)
                 {
-                    alreadyQueuedOtherSlots++;
+                    continue;
                 }
-            }
 
-            int remaining = kvp.Value - alreadyQueuedOtherSlots;
-            if (remaining <= 0)
-            {
-                continue;
-            }
-
-            if (db.Consumables.TryGetValue(itemId, out ConsumableDefinition? con))
-            {
-                items.Add((itemId, con.Name, FormatItemEffect(con.Effect, con.Amount), remaining));
-            }
-            else if (db.FishSpecies.TryGetValue(itemId, out FishSpeciesDefinition? fish))
-            {
-                items.Add((itemId, $"{fish.Name} (Fish)", FormatItemEffect(fish.CombatEffect.Type, fish.CombatEffect.Amount), remaining));
-            }
-        }
-
-        if (items.Count == 0)
-        {
-            var emptyLbl = new Label
-            {
-                Text = "No combat consumables or fish remaining in inventory.",
-                Modulate = UiThemeFactory.TextMuted
-            };
-            emptyLbl.AddThemeFontSizeOverride("font_size", 12);
-            _commandContentBox.AddChild(emptyLbl);
-            return;
-        }
-
-        CombatantState? ally = FormationRules.GetHeroAtSlot(combat, SelectedAllySlot) ?? hero;
-        for (int i = 0; i < items.Count; i++)
-        {
-            (string itemId, string name, string effectDesc, int stock) = items[i];
-            var btn = new Button
-            {
-                Text = $"{name} x{stock}  •  {effectDesc}  ->  {ally.DisplayName}",
-                Alignment = HorizontalAlignment.Left,
-                FocusMode = FocusModeEnum.All,
-                CustomMinimumSize = new Vector2(0.0f, 30.0f)
-            };
-            btn.AddThemeFontSizeOverride("font_size", 12);
-            btn.AddThemeColorOverride("font_color", UiThemeFactory.HpGreen);
-
-            string capturedItemId = itemId;
-            string capturedTargetId = ally.Id;
-            int capturedTargetSlot = ally.SlotIndex;
-            btn.Pressed += () => QueueSimpleOrder(new CombatOrder
-            {
-                ActionType = CombatActionType.Item,
-                ItemId = capturedItemId,
-                TargetId = capturedTargetId,
-                TargetIndex = capturedTargetSlot
-            });
-            _commandContentBox.AddChild(btn);
-            _defaultCommandButton ??= btn;
-        }
-    }
-
-    private void AddSubPanelHeader(string title, CombatState combat, GameState game, BalanceDatabase db)
-    {
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 6);
-        _commandContentBox.AddChild(row);
-
-        var backBtn = new Button
-        {
-            Text = "← Back",
-            CustomMinimumSize = new Vector2(68.0f, 24.0f),
-            FocusMode = FocusModeEnum.All
-        };
-        backBtn.AddThemeFontSizeOverride("font_size", 11);
-        backBtn.Pressed += () =>
-        {
-            ProceduralAudioEngine.Instance?.PlayUiCancel();
-            _subMode = CommandSubMode.Root;
-            RefreshCommandDeck(combat, game, db, _lastIsResolving);
-            GrabDefaultCommandFocus();
-        };
-        row.AddChild(backBtn);
-        _subPanelBackButton = backBtn;
-
-        var lbl = new Label
-        {
-            Text = title,
-            Modulate = UiThemeFactory.AntiqueGoldBright,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        lbl.AddThemeFontSizeOverride("font_size", 12);
-        row.AddChild(lbl);
-    }
-
-    private void RefreshReserveVentAndExecute(CombatState combat, GameState game, BalanceDatabase db, bool isResolvingRound)
-    {
-        ClearContainer(_ventListBox);
-
-        CombatOrder? queuedVent = combat.QueuedReserveVent;
-        bool hasQueuedVent = queuedVent is not null && !string.IsNullOrWhiteSpace(queuedVent.SkillId);
-        _clearVentButton.Visible = hasQueuedVent && !isResolvingRound && combat.Phase == CombatPhase.CommandInput;
-
-        if (hasQueuedVent && db.Skills.TryGetValue(queuedVent!.SkillId!, out SkillDefinition? qSkill))
-        {
-            CombatantState? qActor = FormationRules.GetHeroAtSlot(combat, queuedVent.ActorSlotIndex);
-            _ventStatusLabel.Text = $"FILLED: {qActor?.DisplayName} — {qSkill.Name} (-{queuedVent.ReservedStrainCost}%)";
-            _ventStatusLabel.Modulate = UiThemeFactory.AntiqueGoldBright;
-        }
-        else
-        {
-            _ventStatusLabel.Text = $"1/Rd Slot OPEN  •  Avail Strain: {combat.AvailableStrain}%";
-            _ventStatusLabel.Modulate = UiThemeFactory.TextMuted;
-        }
-
-        int prevVentReserved = queuedVent?.ReservedStrainCost ?? 0;
-        int effectiveAvailForVent = combat.AvailableStrain + prevVentReserved;
-
-        for (int slot = 3; slot <= 5; slot++)
-        {
-            CombatantState? backHero = FormationRules.GetHeroAtSlot(combat, slot);
-            if (backHero is null)
-            {
-                continue;
-            }
-
-            HeroRuntimeState? runtime = game.Party.GetHero(backHero.DefinitionId);
-            IReadOnlyList<SkillDefinition> vents = runtime is not null
-                ? KithResonanceEngine.GetHeroReserveVents(db, runtime)
-                : [];
-            if (vents.Count == 0)
-            {
-                continue;
-            }
-
-            SkillDefinition ventSkill = vents[0];
-            bool isThisQueued = hasQueuedVent &&
-                                queuedVent!.ActorSlotIndex == slot &&
-                                string.Equals(queuedVent.SkillId, ventSkill.Id, StringComparison.Ordinal);
-
-            int cd = backHero.SkillCooldowns.TryGetValue(ventSkill.Id, out int rem) ? rem : 0;
-            bool canQueue = !isResolvingRound &&
-                            combat.Phase == CombatPhase.CommandInput &&
-                            combat.Outcome == CombatOutcome.Ongoing &&
-                            backHero.IsAlive &&
-                            !backHero.IsMerged &&
-                            cd == 0 &&
-                            effectiveAvailForVent >= ventSkill.StrainCost;
-
-            string statusSuffix = isThisQueued
-                ? " [QUEUED ✓]"
-                : (!backHero.IsAlive
-                    ? " [KO]"
-                    : (cd > 0 ? $" [CD {cd}t]" : (effectiveAvailForVent < ventSkill.StrainCost ? $" [Need {ventSkill.StrainCost}%]" : string.Empty)));
-
-            var btn = new Button
-            {
-                Text = $"{backHero.DisplayName}: {ventSkill.Name} (-{ventSkill.StrainCost}%){statusSuffix}",
-                Alignment = HorizontalAlignment.Left,
-                Disabled = !canQueue && !isThisQueued,
-                FocusMode = FocusModeEnum.All,
-                CustomMinimumSize = new Vector2(0.0f, 34.0f),
-                AutowrapMode = TextServer.AutowrapMode.WordSmart,
-                TooltipText = $"{ventSkill.Description ?? ventSkill.Name}\n(Executes Phase 1 — Before Fast Dragons!)"
-            };
-            btn.AddThemeFontSizeOverride("font_size", 11);
-
-            if (isThisQueued)
-            {
-                btn.AddThemeStyleboxOverride("normal", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.AntiqueGoldBright));
-                btn.AddThemeColorOverride("font_color", UiThemeFactory.ParchmentLight);
-            }
-            else if (canQueue)
-            {
-                btn.AddThemeColorOverride("font_color", UiThemeFactory.DraconicAzure);
-            }
-
-            string capturedHeroId = backHero.DefinitionId;
-            string capturedVentId = ventSkill.Id;
-            bool capturedQueued = isThisQueued;
-            btn.Pressed += () =>
-            {
-                if (capturedQueued)
+                if (s == SelectedFrontSlot &&
+                    _speculativeHoverOrder is not null &&
+                    CurrentUiState == CombatUiState.CommandSubDrawer)
                 {
-                    ProceduralAudioEngine.Instance?.PlayUiCancel();
-                    ReserveVentCleared?.Invoke();
+                    combat.QueuedFrontOrders[s] = _speculativeHoverOrder;
+                    realOrders[s] = _speculativeHoverOrder;
+                    realOrderedActors.Add(fh.Id);
+                }
+                else if (combat.QueuedFrontOrders[s] is not null)
+                {
+                    realOrderedActors.Add(fh.Id);
                 }
                 else
                 {
-                    ProceduralAudioEngine.Instance?.PlayUiConfirm();
-                    ReserveVentQueued?.Invoke(capturedHeroId, capturedVentId);
+                    // Lightweight speed-only placeholder so Frame-1 turn order & Blue/Red rim are accurate
+                    usedPlaceholder = true;
+                    combat.QueuedFrontOrders[s] = new CombatOrder
+                    {
+                        ActorId = fh.Id,
+                        ActorSlotIndex = s,
+                        IsPlayer = true,
+                        ActionType = CombatActionType.Attack,
+                        TargetIndex = SelectedEnemyIndex
+                    };
                 }
+            }
+
+            // 1st non-mutating preview: full Turn-1 Initiative Ribbon & BoF IV Blue/Red/Green peripheral rim
+            RoundInitiativePreview fullPreview = engine.PreviewRound(game, combat);
+            if (!usedPlaceholder)
+            {
+                return fullPreview;
+            }
+
+            // 2nd non-mutating preview: ONLY real queued orders + _speculativeHoverOrder (unqueued slots null!)
+            // so an unqueued 3rd Front hero never interposes between or merges into a genuine 2-hero combo.
+            IReadOnlyList<ComboBracketPreview> realBrackets = [];
+            var actorToBracketId = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (combat.IsElementalCombosAllowed && realOrderedActors.Count >= 2)
+            {
+                combat.QueuedFrontOrders[0] = realOrders[0];
+                combat.QueuedFrontOrders[1] = realOrders[1];
+                combat.QueuedFrontOrders[2] = realOrders[2];
+
+                RoundInitiativePreview cleanRealPreview = engine.PreviewRound(game, combat);
+                realBrackets = cleanRealPreview.ChainBrackets;
+                for (int b = 0; b < realBrackets.Count; b++)
+                {
+                    ComboBracketPreview br = realBrackets[b];
+                    for (int a = 0; a < br.ActorIds.Count; a++)
+                    {
+                        actorToBracketId[br.ActorIds[a]] = br.BracketId;
+                    }
+                }
+            }
+
+            var projectedRibbon = new List<InitiativeRibbonEntry>(fullPreview.Ribbon.Count);
+            for (int i = 0; i < fullPreview.Ribbon.Count; i++)
+            {
+                InitiativeRibbonEntry e = fullPreview.Ribbon[i];
+                int? mappedBracketId = e.IsPlayer && actorToBracketId.TryGetValue(e.ActorId, out int bid)
+                    ? bid
+                    : null;
+                projectedRibbon.Add(e.ChainBracketId == mappedBracketId
+                    ? e
+                    : e with { ChainBracketId = mappedBracketId });
+            }
+
+            return new RoundInitiativePreview
+            {
+                Ribbon = projectedRibbon,
+                ChainBrackets = realBrackets
             };
-            _ventListBox.AddChild(btn);
         }
-
-        // Execute Round Button State
-        int aliveFront = 0;
-        int queuedFront = 0;
-        for (int s = 0; s < 3; s++)
+        finally
         {
-            CombatantState? fh = FormationRules.GetHeroAtSlot(combat, s);
-            if (fh is not null && fh.IsAlive && !fh.IsMerged)
-            {
-                aliveFront++;
-                if (combat.QueuedFrontOrders[s] is not null)
-                {
-                    queuedFront++;
-                }
-            }
-        }
-
-        bool allReady = aliveFront > 0 && queuedFront >= aliveFront;
-        _executeRoundButton.Disabled = isResolvingRound ||
-                                       combat.Phase != CombatPhase.CommandInput ||
-                                       combat.Outcome != CombatOutcome.Ongoing;
-        _executeRoundButton.Text = isResolvingRound
-            ? "EXECUTING..."
-            : (allReady ? $"EXECUTE ROUND ({queuedFront}/{aliveFront} READY!)" : $"EXECUTE ROUND ({queuedFront}/{aliveFront})");
-
-        if (allReady && !_executeRoundButton.Disabled)
-        {
-            _executeRoundButton.AddThemeStyleboxOverride("normal", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.AntiqueGoldBright));
-            _executeRoundButton.AddThemeColorOverride("font_color", UiThemeFactory.ParchmentLight);
-        }
-        else
-        {
-            _executeRoundButton.RemoveThemeStyleboxOverride("normal");
-            _executeRoundButton.RemoveThemeColorOverride("font_color");
+            combat.QueuedFrontOrders[0] = saved0;
+            combat.QueuedFrontOrders[1] = saved1;
+            combat.QueuedFrontOrders[2] = saved2;
         }
     }
 
-    private void RefreshEventTicker(CombatState combat, GameState game)
+    private void OnSpeculativeHoverOrderChanged(CombatOrder? order)
     {
-        bool showMath = game.ShowExactMathLog;
-        _tickerHeaderLabel.Text = showMath
-            ? "COMBAT LOG + EXACT MATH TELEMETRY"
-            : "COMBAT EVENT TICKER";
-
-        var sb = new StringBuilder();
-        if (showMath)
+        if (ReferenceEquals(_speculativeHoverOrder, order))
         {
-            IReadOnlyList<TelemetryEvent> recent = game.Telemetry.GetRecent(18);
-            for (int i = 0; i < recent.Count; i++)
-            {
-                TelemetryEvent ev = recent[i];
-                Color col = ev.EventType switch
-                {
-                    TelemetryEventType.Combo => UiThemeFactory.AntiqueGoldBright,
-                    TelemetryEventType.ReserveVent or TelemetryEventType.ReserveAssist => UiThemeFactory.DraconicAzure,
-                    TelemetryEventType.Overburn => UiThemeFactory.StrainOverburn,
-                    TelemetryEventType.SkillLearned or TelemetryEventType.InsightGain => new Color("#6EEBFF"),
-                    TelemetryEventType.DisruptBreak or TelemetryEventType.ExTurn => UiThemeFactory.HpGreen,
-                    _ => UiThemeFactory.ParchmentWarm
-                };
-                sb.AppendLine($"[color=#{col.ToHtml(false)}][R{ev.RoundNumber} {ev.EventType}] {EscapeBbCode(ev.Summary)}[/color]");
-            }
-
-            if (combat.RoundLog.Count > 0)
-            {
-                sb.AppendLine("[color=#8C99AA]--- Round Log ---[/color]");
-                int start = Math.Max(0, combat.RoundLog.Count - 10);
-                for (int i = start; i < combat.RoundLog.Count; i++)
-                {
-                    CombatLogEntry entry = combat.RoundLog[i];
-                    sb.AppendLine($"[color=#E6D6B8]R{entry.RoundNumber} {EscapeBbCode(entry.Message)}[/color]");
-                }
-            }
-        }
-        else
-        {
-            for (int i = 0; i < _tickerLines.Count; i++)
-            {
-                sb.AppendLine(_tickerLines[i]);
-            }
-
-            if (_tickerLines.Count == 0 && combat.RoundLog.Count > 0)
-            {
-                int start = Math.Max(0, combat.RoundLog.Count - 12);
-                for (int i = start; i < combat.RoundLog.Count; i++)
-                {
-                    sb.AppendLine($"[color=#F5EFE2]{EscapeBbCode(combat.RoundLog[i].Message)}[/color]");
-                }
-            }
+            return;
         }
 
-        _tickerRichText.Text = sb.ToString();
+        _speculativeHoverOrder = order;
+        RefreshChromeOnly();
     }
 
-    // =========================================================================
-    // Interaction Helpers
-    // =========================================================================
-
-    private void QueueSimpleOrder(CombatOrder order)
+    private void OnAttackClicked()
     {
-        ProceduralAudioEngine.Instance?.PlayUiConfirm();
-        _subMode = CommandSubMode.Root;
-        FrontOrderQueued?.Invoke(SelectedFrontSlot, order);
-    }
-
-    private void QueueSkillOrder(string skillId, TargetScope scope, CombatActionType actionType, CombatState combat)
-    {
-        CombatantState? ally = FormationRules.GetHeroAtSlot(combat, SelectedAllySlot);
-        var order = new CombatOrder
+        if (CurrentUiState != CombatUiState.CommandRoot || _lastCombat is null || _lastGame is null || _lastDb is null)
         {
-            ActionType = actionType,
-            SkillId = skillId,
-            TargetIndex = scope == TargetScope.SingleAlly ? SelectedAllySlot : SelectedEnemyIndex,
-            TargetId = scope == TargetScope.SingleAlly ? ally?.Id : null
+            return;
+        }
+
+        ProceduralAudioEngine.Instance?.PlayUiMove();
+        EnterTargetSelect(
+            new CombatOrder { ActionType = CombatActionType.Attack },
+            TargetSelectionGroup.SingleEnemy,
+            "Attack",
+            returnState: CombatUiState.CommandRoot,
+            returnDrawerMode: CombatSubDrawerMode.None);
+    }
+
+    private void OnDragonOrRevertClicked()
+    {
+        if (CurrentUiState != CombatUiState.CommandRoot || _lastCombat is null || _vm.ActiveHero is null)
+        {
+            return;
+        }
+
+        if (_vm.ActiveHero.IsDragon)
+        {
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            FrontOrderQueued?.Invoke(SelectedFrontSlot, new CombatOrder { ActionType = CombatActionType.Revert });
+        }
+        else if (!_lastCombat.Dragon.IsDrained)
+        {
+            // Defensively tear down any sub-drawer/popover before opening the Aspect Loom modal
+            _activeSubDrawerMode = CombatSubDrawerMode.None;
+            _speculativeHoverOrder = null;
+            _subDrawer.Close();
+            _tacticsDrawer.Close();
+            _targetingLayer.HideAll();
+
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            OpenAspectLoomRequested?.Invoke();
+        }
+    }
+
+    private void OnSkillOrKithChosen(string skillId, TargetScope scope, CombatActionType actionType)
+    {
+        if (_lastCombat is null || _lastDb is null)
+        {
+            return;
+        }
+
+        string actionName = _lastDb.Skills.TryGetValue(skillId, out SkillDefinition? sk) ? sk.Name : skillId;
+        TargetSelectionGroup group = scope switch
+        {
+            TargetScope.SingleEnemy => TargetSelectionGroup.SingleEnemy,
+            TargetScope.AllEnemies => TargetSelectionGroup.AllEnemies,
+            TargetScope.SingleAlly => TargetSelectionGroup.SingleAlly,
+            TargetScope.FrontAllies => TargetSelectionGroup.FrontAllies,
+            TargetScope.AllAllies => TargetSelectionGroup.AllAllies,
+            TargetScope.Self => TargetSelectionGroup.Self,
+            _ => TargetSelectionGroup.SingleEnemy
         };
-        QueueSimpleOrder(order);
-    }
 
-    private void OnSwapButtonPressed(int clickedSlot)
-    {
-        if (_lastCombat is null || _lastGame is null || _lastDb is null)
-        {
-            return;
-        }
-
-        if (_swapSourceSlot < 0)
-        {
-            ProceduralAudioEngine.Instance?.PlayUiMove();
-            _swapSourceSlot = clickedSlot;
-            RefreshPartyStrip(_lastCombat, _lastGame, _lastDb, _lastIsResolving);
-            return;
-        }
-
-        if (_swapSourceSlot == clickedSlot)
-        {
-            ProceduralAudioEngine.Instance?.PlayUiCancel();
-            _swapSourceSlot = -1;
-            RefreshPartyStrip(_lastCombat, _lastGame, _lastDb, _lastIsResolving);
-            return;
-        }
-
-        int source = _swapSourceSlot;
-        _swapSourceSlot = -1;
-        ProceduralAudioEngine.Instance?.PlayUiConfirm();
-        SlotSwapRequested?.Invoke(source, clickedSlot);
-    }
-
-    private void CycleEnemyTarget()
-    {
-        if (_lastCombat is null || _lastCombat.Enemies.Count == 0)
-        {
-            return;
-        }
-
-        int count = _lastCombat.Enemies.Count;
-        for (int offset = 1; offset <= count; offset++)
-        {
-            int next = (SelectedEnemyIndex + offset) % count;
-            if (_lastCombat.Enemies[next].IsAlive)
+        ProceduralAudioEngine.Instance?.PlayUiMove();
+        EnterTargetSelect(
+            new CombatOrder
             {
-                ProceduralAudioEngine.Instance?.PlayUiMove();
-                SelectEnemyTarget(next);
-                return;
-            }
-        }
+                ActionType = actionType,
+                SkillId = skillId
+            },
+            group,
+            actionName,
+            returnState: CombatUiState.CommandSubDrawer,
+            returnDrawerMode: CombatSubDrawerMode.Skills);
     }
 
-    private void CycleAllyTarget()
+    private void OnItemChosen(string itemId, string effectType)
+    {
+        if (_lastCombat is null || _lastDb is null)
+        {
+            return;
+        }
+
+        if (string.Equals(effectType, "reduce_strain", StringComparison.Ordinal))
+        {
+            CombatantState? self = FormationRules.GetHeroAtSlot(_lastCombat, SelectedFrontSlot);
+            ProceduralAudioEngine.Instance?.PlayUiConfirm();
+            EnterCommandRootState(preserveFocusButton: false);
+            FrontOrderQueued?.Invoke(SelectedFrontSlot, new CombatOrder
+            {
+                ActionType = CombatActionType.Item,
+                ItemId = itemId,
+                TargetId = self?.Id,
+                TargetIndex = SelectedFrontSlot
+            });
+            return;
+        }
+
+        string itemName = CombatHudFormatters.ResolveItemDisplayName(_lastDb, itemId);
+        ProceduralAudioEngine.Instance?.PlayUiMove();
+        EnterTargetSelect(
+            new CombatOrder
+            {
+                ActionType = CombatActionType.Item,
+                ItemId = itemId
+            },
+            TargetSelectionGroup.SingleAlly,
+            itemName,
+            returnState: CombatUiState.CommandSubDrawer,
+            returnDrawerMode: CombatSubDrawerMode.Items);
+    }
+
+    private void EnterTargetSelect(
+        CombatOrder orderTemplate,
+        TargetSelectionGroup group,
+        string actionLabel,
+        CombatUiState returnState,
+        CombatSubDrawerMode returnDrawerMode)
     {
         if (_lastCombat is null)
         {
             return;
         }
 
-        for (int offset = 1; offset <= 6; offset++)
-        {
-            int next = (SelectedAllySlot + offset) % 6;
-            CombatantState? h = FormationRules.GetHeroAtSlot(_lastCombat, next);
-            if (h is not null && h.IsAlive && !h.IsMerged)
-            {
-                SelectedAllySlot = next;
-                ProceduralAudioEngine.Instance?.PlayUiMove();
-                if (_lastGame is not null && _lastDb is not null)
-                {
-                    RefreshCommandDeck(_lastCombat, _lastGame, _lastDb, _lastIsResolving);
-                }
+        _pendingTargetOrder = orderTemplate;
+        _pendingTargetGroup = group;
+        _pendingActionLabel = actionLabel;
+        _targetReturnState = returnState;
+        _targetReturnDrawerMode = returnDrawerMode;
+        _speculativeHoverOrder = null;
 
-                return;
+        _subDrawer.Close();
+        _tacticsDrawer.Close();
+
+        EnsureValidSelections(_lastCombat);
+        if (group == TargetSelectionGroup.SingleAlly)
+        {
+            CombatantState? curAlly = FormationRules.GetHeroAtSlot(_lastCombat, SelectedAllySlot);
+            if (curAlly is null || !curAlly.IsAlive || curAlly.IsMerged)
+            {
+                SelectedAllySlot = SelectedFrontSlot;
             }
         }
+
+        SetUiState(CombatUiState.TargetSelect);
+        UpdateActiveTargetName(_lastCombat);
+        RefreshChromeOnly();
+        EnemyTargetSelected?.Invoke(SelectedEnemyIndex);
+    }
+
+    private void OnFrontPlateClicked(int frontSlot)
+    {
+        if (_lastCombat is null || _lastIsResolving)
+        {
+            return;
+        }
+
+        if (CurrentUiState == CombatUiState.TargetSelect &&
+            _pendingTargetGroup is TargetSelectionGroup.SingleAlly or TargetSelectionGroup.FrontAllies or TargetSelectionGroup.AllAllies or TargetSelectionGroup.Self)
+        {
+            ConfirmPickedAllyTarget(frontSlot);
+            return;
+        }
+
+        CombatantState? hero = FormationRules.GetHeroAtSlot(_lastCombat, frontSlot);
+        if (hero is not null && hero.IsAlive && !hero.IsMerged && CurrentUiState is CombatUiState.CommandRoot or CombatUiState.CommandSubDrawer)
+        {
+            ProceduralAudioEngine.Instance?.PlayUiMove();
+            SelectFrontSlot(frontSlot, resetToRoot: true);
+        }
+    }
+
+    private void OnBackChipClicked(int backSlot)
+    {
+        if (_lastCombat is null || _lastIsResolving)
+        {
+            return;
+        }
+
+        if (CurrentUiState == CombatUiState.TargetSelect &&
+            _pendingTargetGroup is TargetSelectionGroup.SingleAlly or TargetSelectionGroup.AllAllies)
+        {
+            ConfirmPickedAllyTarget(backSlot);
+            return;
+        }
+
+        if (CurrentUiState == CombatUiState.CommandRoot && _vm.ShowBackRow)
+        {
+            CombatantState? bh = FormationRules.GetHeroAtSlot(_lastCombat, backSlot);
+            if (bh is null)
+            {
+                ProceduralAudioEngine.Instance?.PlayUiCancel();
+                return;
+            }
+
+            if (!bh.IsAlive)
+            {
+                ProceduralAudioEngine.Instance?.PlayUiCancel();
+                ShowFooterToast("Cannot swap a KO'd ally into the Front Row.", UiThemeFactory.StrainOverdrive);
+                return;
+            }
+
+            if (bh.IsMerged)
+            {
+                ProceduralAudioEngine.Instance?.PlayUiCancel();
+                ShowFooterToast("Cannot swap a Bond-merged partner while Dragon Form is active.", UiThemeFactory.StrainOverdrive);
+                return;
+            }
+
+            SlotSwapRequested?.Invoke(SelectedFrontSlot, backSlot);
+        }
+    }
+
+    private void CycleQuickInspectEnemy(int delta)
+    {
+        if (_lastCombat is null || _vm.LivingEnemyIndices.Count <= 1)
+        {
+            return;
+        }
+
+        int pos = _vm.LivingEnemyIndices.IndexOf(_inspectEnemyIndex);
+        int nextPos = pos < 0 ? 0 : ((pos + delta) % _vm.LivingEnemyIndices.Count + _vm.LivingEnemyIndices.Count) % _vm.LivingEnemyIndices.Count;
+        int nextEnemyIdx = _vm.LivingEnemyIndices[nextPos];
+        ProceduralAudioEngine.Instance?.PlayUiMove();
+        FreeScanRequested?.Invoke(nextEnemyIdx);
+    }
+
+    private void SetCommandHelpDescription(string text)
+    {
+        _activeHelpDescription = text;
+        UpdateFooterDisplay();
+    }
+
+    private void UpdateFooterDisplay()
+    {
+        if (!_uiBuilt)
+        {
+            return;
+        }
+
+        if (_footerToastTimer > 0.0f && !string.IsNullOrWhiteSpace(_footerToastMessage))
+        {
+            _footerDescLabel.Text = _footerToastMessage;
+            _footerDescLabel.Modulate = _footerToastColor.Lightened(0.20f);
+        }
+        else if (CurrentUiState == CombatUiState.CommandRoot && _ventSafeguardActive)
+        {
+            string confirm = _vm.DeviceMode == InputDeviceMode.Gamepad ? "A" : "Space/Enter";
+            string vent = _vm.DeviceMode == InputDeviceMode.Gamepad ? "L2" : "R";
+            _footerDescLabel.Text = $"[{confirm}] Fight!   [{vent}] Add Reserve Vent   — All Front orders locked.";
+            _footerDescLabel.Modulate = UiThemeFactory.AntiqueGoldBright;
+        }
+        else if (CurrentUiState == CombatUiState.CommandRoot && _manualReadyPromptActive)
+        {
+            string confirm = _vm.DeviceMode == InputDeviceMode.Gamepad ? "A" : "Space/Enter";
+            _footerDescLabel.Text = $"All Front orders queued. Press [{confirm}] to execute the round.";
+            _footerDescLabel.Modulate = UiThemeFactory.AntiqueGoldBright;
+        }
+        else if (CurrentUiState == CombatUiState.TargetSelect)
+        {
+            _footerDescLabel.Text = $"Select target for {_pendingActionLabel}: {ActiveTargetName}";
+            _footerDescLabel.Modulate = UiThemeFactory.AntiqueGoldBright;
+        }
+        else if (CurrentUiState == CombatUiState.QuickInspect)
+        {
+            _footerDescLabel.Text = $"Free Scan: {ActiveTargetName} (0 AP, does not consume a turn)";
+            _footerDescLabel.Modulate = UiThemeFactory.DraconicAzure;
+        }
+        else
+        {
+            _footerDescLabel.Text = string.IsNullOrWhiteSpace(_activeHelpDescription)
+                ? "Select an action for the active hero."
+                : _activeHelpDescription;
+            _footerDescLabel.Modulate = UiThemeFactory.TextLight;
+        }
+
+        _footerHintLabel.Text = BuildContextualControlLegend();
+    }
+
+    private string BuildContextualControlLegend()
+    {
+        bool pad = _vm.DeviceMode == InputDeviceMode.Gamepad;
+        return CurrentUiState switch
+        {
+            CombatUiState.TargetSelect => pad
+                ? (_vm.ShowScanInspect ? "[←/→] Target  [A] Confirm  [X] Scan  [B] Back" : "[←/→] Target  [A] Confirm  [B] Back")
+                : (_vm.ShowScanInspect ? "[←/→] Target  [Enter/Click] Confirm  [I] Scan  [Esc] Back" : "[←/→] Target  [Enter/Click] Confirm  [Esc] Back"),
+
+            CombatUiState.QuickInspect => pad
+                ? "[←/→] Next Foe  [B/X] Close"
+                : "[←/→] Next Foe  [Esc/I/R-Click] Close",
+
+            CombatUiState.CommandSubDrawer => pad
+                ? (_activeSubDrawerMode == CombatSubDrawerMode.Skills && _vm.ShowKithTab
+                    ? "[↑/↓] Choose  [←/→] Tab  [A] Select  [B] Back"
+                    : "[↑/↓] Choose  [A] Select  [B] Back")
+                : (_activeSubDrawerMode == CombatSubDrawerMode.Skills && _vm.ShowKithTab
+                    ? "[↑/↓] Choose  [←/→] Tab  [Enter] Select  [Esc] Back"
+                    : "[↑/↓] Choose  [Enter] Select  [Esc] Back"),
+
+            _ => BuildCommandRootLegend(pad)
+        };
+    }
+
+    private string BuildCommandRootLegend(bool pad)
+    {
+        var hints = new List<string>(5);
+        hints.Add(pad ? "[↑/↓] Menu" : "[↑/↓] Menu");
+        if (_vm.ShowBackRow)
+        {
+            hints.Add(pad ? "[←/→] Swap" : "[←/→] Swap");
+        }
+
+        if (_vm.ShowScanInspect)
+        {
+            hints.Add(pad ? "[X] Scan" : "[I] Scan");
+        }
+
+        hints.Add(pad ? "[R1] Tactics" : "[T] Tactics");
+        hints.Add(pad ? "[B] Back" : "[Esc] Back");
+        return string.Join("  ", hints);
     }
 
     private void EnsureValidSelections(CombatState combat)
@@ -2675,357 +2142,249 @@ public partial class CombatHudController : Control
         }
     }
 
-    private void UpdateMathLogButtonStyle()
+    private void UpdateActiveTargetName(CombatState combat)
     {
-        if (IsExactMathLogVisible)
+        if (CurrentUiState == CombatUiState.TargetSelect)
         {
-            _mathLogToggleButton.Text = "Math: ON";
-            _mathLogToggleButton.AddThemeColorOverride("font_color", UiThemeFactory.AntiqueGoldBright);
-        }
-        else
-        {
-            _mathLogToggleButton.Text = "Math Log";
-            _mathLogToggleButton.RemoveThemeColorOverride("font_color");
-        }
-    }
-
-    // =========================================================================
-    // Formatting & Styling Helpers
-    // =========================================================================
-
-    private static Control CreateInitiativeCard(InitiativeRibbonEntry entry, BalanceDatabase db, bool inBracket)
-    {
-        var card = new PanelContainer();
-        Color borderCol = entry.IsPlayer
-            ? (inBracket ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.DraconicAzure)
-            : UiThemeFactory.StrainFeral;
-        card.AddThemeStyleboxOverride("panel", CreateBracketChipStyle(borderCol, glowing: false));
-
-        string actionName = entry.IsPlayer
-            ? (entry.Order is not null ? FormatShortOrder(entry.Order, db) : "Order")
-            : (!string.IsNullOrWhiteSpace(entry.PreviewSkillId) && db.Skills.TryGetValue(entry.PreviewSkillId, out SkillDefinition? es)
-                ? Truncate(es.Name, 14)
-                : "Act");
-
-        var lbl = new Label
-        {
-            Text = $"{Truncate(entry.DisplayName, 11)} ({entry.InitiativeScore})\n{actionName}",
-            Modulate = entry.IsPlayer ? UiThemeFactory.TextLight : new Color("#FFCACA")
-        };
-        lbl.AddThemeFontSizeOverride("font_size", 11);
-        card.AddChild(lbl);
-        return card;
-    }
-
-    private static string FormatBracketPreviewTag(ComboBracketPreview bracket)
-    {
-        string name = bracket.OutputDisplayName ?? bracket.HighestResolutionType.ToString();
-        return bracket.HighestResolutionType switch
-        {
-            ComboResolutionType.Catastrophe => $"☄ CATASTROPHE: {name} [PIERCE]",
-            ComboResolutionType.SignatureFinisher => $"★ FINISHER: {name}",
-            ComboResolutionType.DirectionalFusion => $"⚡ FUSION: {name}",
-            ComboResolutionType.ResonanceAmp => $"✦ AMP: {name}",
-            ComboResolutionType.BuffBroadcast => FormatBroadcastPreview(bracket, name),
-            ComboResolutionType.PhysicalChain => $"⚔ CHAIN: {name}",
-            _ => name
-        };
-    }
-
-    private static string FormatBroadcastPreview(ComboBracketPreview bracket, string fallbackName)
-    {
-        ComboStepResolution? step = bracket.StepResolutions.LastOrDefault(s => s.BroadcastBuffs.Count > 0);
-        if (step is null || step.BroadcastBuffs.Count == 0)
-        {
-            return $"◈ BROADCAST: {fallbackName}";
-        }
-
-        var parts = step.BroadcastBuffs.Select(b => ShortStatusTag(b.BroadcastStatusId));
-        return $"◈ BROADCAST -> Front {string.Join("+", parts)}";
-    }
-
-    private static Color GetComboResolutionColor(ComboResolutionType type) => type switch
-    {
-        ComboResolutionType.Catastrophe => UiThemeFactory.StrainOverburn,
-        ComboResolutionType.SignatureFinisher => UiThemeFactory.AntiqueGoldBright,
-        ComboResolutionType.DirectionalFusion => UiThemeFactory.StrainOverdrive,
-        ComboResolutionType.ResonanceAmp => UiThemeFactory.DraconicAzure,
-        ComboResolutionType.BuffBroadcast => UiThemeFactory.HpGreen,
-        ComboResolutionType.PhysicalChain => UiThemeFactory.ParchmentLight,
-        _ => UiThemeFactory.AntiqueGold
-    };
-
-    private static string FormatShortOrder(CombatOrder order, BalanceDatabase db) => order.ActionType switch
-    {
-        CombatActionType.Attack => "Attack",
-        CombatActionType.Guard => "Guard+Obs",
-        CombatActionType.Transform => FormatTransformShortName(order, db),
-        CombatActionType.Revert => "Revert",
-        CombatActionType.Flee => "Flee",
-        CombatActionType.Item => !string.IsNullOrWhiteSpace(order.ItemId)
-            ? Truncate(ResolveItemDisplayName(db, order.ItemId), 14)
-            : "Item",
-        CombatActionType.KithArt or CombatActionType.Skill => !string.IsNullOrWhiteSpace(order.SkillId) &&
-            db.Skills.TryGetValue(order.SkillId, out SkillDefinition? sk)
-            ? Truncate(sk.Name, 15)
-            : order.ActionType.ToString(),
-        _ => order.ActionType.ToString()
-    };
-
-    private static string FormatTransformShortName(CombatOrder order, BalanceDatabase db)
-    {
-        if (!string.IsNullOrWhiteSpace(order.BondPartnerHeroId) &&
-            db.AllyHybridsByPartnerHeroId.TryGetValue(order.BondPartnerHeroId, out AllyHybridDefinition? hyb))
-        {
-            return $"Loom:{Truncate(hyb.Name, 11)}";
-        }
-
-        if (!string.IsNullOrWhiteSpace(order.ChassisId) &&
-            db.Chassis.TryGetValue(order.ChassisId, out ChassisDefinition? ch))
-        {
-            return $"Loom:{Truncate(ch.Name, 11)}";
-        }
-
-        return "Dragon Loom";
-    }
-
-    private static string BuildSkillTags(SkillDefinition skill)
-    {
-        var tags = new List<string>();
-        if (skill.TargetScope == TargetScope.AllEnemies) tags.Add("AoE");
-        else if (skill.TargetScope == TargetScope.FrontAllies) tags.Add("Front");
-        if (skill.PiercesFlatBarrier) tags.Add("PIERCE");
-        if (skill.IsBuffBroadcaster) tags.Add("Broadcaster");
-        if (skill.Broadcastable) tags.Add("Broadcastable");
-        if (skill.DisruptBuildup > 0) tags.Add($"+{skill.DisruptBuildup} Disrupt");
-        if (skill.PriorityOffset > 0) tags.Add("Fast");
-        else if (skill.PriorityOffset < 0) tags.Add("Heavy");
-        return tags.Count > 0 ? $" ({string.Join(", ", tags)})" : string.Empty;
-    }
-
-    private static string FormatEnemyAffinities(CombatantState enemy)
-    {
-        var weak = new List<string>();
-        var resist = new List<string>();
-        var immune = new List<string>();
-        var absorb = new List<string>();
-
-        foreach (var kvp in enemy.ElementAffinities)
-        {
-            switch (kvp.Value)
+            ActiveTargetName = _pendingTargetGroup switch
             {
-                case ElementAffinity.Weak: weak.Add(kvp.Key.ToString()); break;
-                case ElementAffinity.Resist: resist.Add(kvp.Key.ToString()); break;
-                case ElementAffinity.Immune: immune.Add(kvp.Key.ToString()); break;
-                case ElementAffinity.Absorb: absorb.Add(kvp.Key.ToString()); break;
+                TargetSelectionGroup.AllEnemies => "All Enemies",
+                TargetSelectionGroup.FrontAllies => "Front Row Allies",
+                TargetSelectionGroup.AllAllies => "All Allies",
+                TargetSelectionGroup.Self => FormationRules.GetHeroAtSlot(combat, SelectedFrontSlot)?.DisplayName ?? string.Empty,
+                TargetSelectionGroup.SingleAlly => FormationRules.GetHeroAtSlot(combat, SelectedAllySlot)?.DisplayName ?? string.Empty,
+                _ => (SelectedEnemyIndex >= 0 && SelectedEnemyIndex < combat.Enemies.Count)
+                    ? combat.Enemies[SelectedEnemyIndex].DisplayName
+                    : string.Empty
+            };
+            return;
+        }
+
+        if (CurrentUiState == CombatUiState.QuickInspect && _lastInspectResult is not null)
+        {
+            ActiveTargetName = _lastInspectResult.EnemyName;
+            return;
+        }
+
+        ActiveTargetName = (SelectedEnemyIndex >= 0 && SelectedEnemyIndex < combat.Enemies.Count)
+            ? combat.Enemies[SelectedEnemyIndex].DisplayName
+            : string.Empty;
+    }
+
+    private static bool HasAnyUnqueuedLivingFrontHero(CombatState combat)
+    {
+        for (int s = 0; s < 3; s++)
+        {
+            CombatantState? fh = FormationRules.GetHeroAtSlot(combat, s);
+            if (fh is not null && fh.IsAlive && !fh.IsMerged && combat.QueuedFrontOrders[s] is null)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<int> GetLivingUnmergedAllySlots(CombatState combat)
+    {
+        var list = new List<int>(6);
+        for (int s = 0; s < 6; s++)
+        {
+            CombatantState? h = FormationRules.GetHeroAtSlot(combat, s);
+            if (h is not null && h.IsAlive && !h.IsMerged)
+            {
+                list.Add(s);
+            }
+        }
+        return list;
+    }
+
+    // =========================================================================
+    // Honest Runtime Telemetry Geometry & Button Counting (Zero Hardcoding!)
+    // =========================================================================
+
+    private Vector2 GetEffectiveViewportSize()
+    {
+        Vector2 sz = GetViewportRect().Size;
+        if (sz.X < 100.0f || sz.Y < 100.0f)
+        {
+            return new Vector2(1280.0f, 720.0f);
+        }
+
+        return sz;
+    }
+
+    private static int CountVisibleBaseButtonsRecursive(Node node)
+    {
+        if (!GodotObject.IsInstanceValid(node) || node.IsQueuedForDeletion())
+        {
+            return 0;
+        }
+
+        if (node is CanvasItem ci && !ci.IsVisibleInTree())
+        {
+            return 0;
+        }
+
+        int count = node is BaseButton ? 1 : 0;
+        int childCount = node.GetChildCount();
+        for (int i = 0; i < childCount; i++)
+        {
+            count += CountVisibleBaseButtonsRecursive(node.GetChild(i));
+        }
+
+        return count;
+    }
+
+    private void CollectVisiblePaintedRects(Node node, Rect2 viewportRect, Vector2 vp, List<Rect2> results)
+    {
+        if (!GodotObject.IsInstanceValid(node) || node.IsQueuedForDeletion())
+        {
+            return;
+        }
+
+        if (node is CanvasItem ci && !ci.IsVisibleInTree())
+        {
+            return;
+        }
+
+        // Skip explicitly non-occluding decorative overlays (hollow 2.5px rim & transparent targeting reticle)
+        if (node is CombatPeripheralRim or TargetReticleCanvas)
+        {
+            return;
+        }
+
+        if (node is Control ctrl)
+        {
+            bool isPaintedSurface = ctrl is PanelContainer or Panel ||
+                                    (ctrl is ColorRect cr && cr.Color.A > 0.02f) ||
+                                    (ctrl is BaseButton && !IsInsidePaintedPanelAncestor(ctrl));
+
+            if (isPaintedSurface)
+            {
+                Rect2 r = GetEffectiveControlRect(ctrl, vp).Intersection(viewportRect);
+                if (r.Size.X > 0.5f && r.Size.Y > 0.5f)
+                {
+                    results.Add(r);
+                }
             }
         }
 
-        var parts = new List<string>();
-        if (weak.Count > 0) parts.Add($"WK:{string.Join(",", weak)}");
-        if (resist.Count > 0) parts.Add($"RS:{string.Join(",", resist)}");
-        if (immune.Count > 0) parts.Add($"IM:{string.Join(",", immune)}");
-        if (absorb.Count > 0) parts.Add($"AB:{string.Join(",", absorb)}");
-        return string.Join("  |  ", parts);
+        int childCount = node.GetChildCount();
+        for (int i = 0; i < childCount; i++)
+        {
+            CollectVisiblePaintedRects(node.GetChild(i), viewportRect, vp, results);
+        }
     }
 
-    private static string BuildCompactStatusString(CombatantState combatant)
+    private bool IsInsidePaintedPanelAncestor(Node node)
     {
-        var tags = new List<string>();
-        if (combatant.IsGuarding)
+        Node? cur = node.GetParent();
+        while (cur is not null && !ReferenceEquals(cur, this))
         {
-            tags.Add("GRD");
+            if (cur is PanelContainer or Panel)
+            {
+                return true;
+            }
+            cur = cur.GetParent();
+        }
+        return false;
+    }
+
+    private Rect2 GetEffectiveControlRect(Control c, Vector2 vp)
+    {
+        Rect2 r = c.GetGlobalRect();
+        if (r.Size.X >= 1.0f && r.Size.Y >= 1.0f)
+        {
+            return r;
         }
 
-        for (int i = 0; i < combatant.Statuses.Count; i++)
+        // Fallback before Godot's first layout ProcessFrame: evaluate live anchor/offset + min-size honestly
+        Rect2 parentRect = c.GetParent() is Control parentCtrl && !ReferenceEquals(c, this)
+            ? GetEffectiveControlRect(parentCtrl, vp)
+            : new Rect2(Vector2.Zero, vp);
+
+        float left = parentRect.Position.X + (parentRect.Size.X * c.AnchorLeft) + c.OffsetLeft;
+        float top = parentRect.Position.Y + (parentRect.Size.Y * c.AnchorTop) + c.OffsetTop;
+        float right = parentRect.Position.X + (parentRect.Size.X * c.AnchorRight) + c.OffsetRight;
+        float bottom = parentRect.Position.Y + (parentRect.Size.Y * c.AnchorBottom) + c.OffsetBottom;
+
+        Vector2 minSz = c.GetCombinedMinimumSize();
+        float w = Math.Max(right - left, minSz.X);
+        float h = Math.Max(bottom - top, minSz.Y);
+        return new Rect2(left, top, Math.Max(0.0f, w), Math.Max(0.0f, h));
+    }
+
+    /// <summary>
+    /// Computes the exact geometric area of the union of axis-aligned rectangles via X-coordinate sweep-line
+    /// so nested or overlapping painted panels are never double-counted.
+    /// </summary>
+    private static double ComputeRectUnionArea(List<Rect2> rects)
+    {
+        if (rects.Count == 0)
         {
-            ActiveStatusInstance s = combatant.Statuses[i];
-            if (s.RemainingTurns == 0)
+            return 0.0;
+        }
+
+        var xs = new List<float>(rects.Count * 2);
+        for (int i = 0; i < rects.Count; i++)
+        {
+            xs.Add(rects[i].Position.X);
+            xs.Add(rects[i].End.X);
+        }
+
+        xs.Sort();
+
+        double totalArea = 0.0;
+        var yIntervals = new List<(float Start, float End)>(rects.Count);
+
+        for (int i = 0; i < xs.Count - 1; i++)
+        {
+            float x0 = xs[i];
+            float x1 = xs[i + 1];
+            float dx = x1 - x0;
+            if (dx <= 0.001f)
             {
                 continue;
             }
 
-            string t = ShortStatusTag(s.StatusId);
-            tags.Add(s.RemainingTurns > 0 ? $"{t}({s.RemainingTurns})" : t);
-        }
+            float midX = x0 + (dx * 0.5f);
+            yIntervals.Clear();
+            for (int r = 0; r < rects.Count; r++)
+            {
+                Rect2 rect = rects[r];
+                if (rect.Position.X <= midX && rect.End.X >= midX)
+                {
+                    yIntervals.Add((rect.Position.Y, rect.End.Y));
+                }
+            }
 
-        return string.Join(" ", tags);
-    }
-
-    private static string ShortStatusTag(StatusId id) => id switch
-    {
-        StatusId.BuffMight => "MGT",
-        StatusId.BuffAegis => "AEG",
-        StatusId.BuffHaste => "HST",
-        StatusId.BuffFocus => "FOC",
-        StatusId.BuffWard100 => "WRD100",
-        StatusId.BuffBarrier50 => "BAR50",
-        StatusId.BuffBarrier35 => "BAR35",
-        StatusId.BuffTaunt => "TNT",
-        StatusId.BuffBastionCounter => "CTR100",
-        StatusId.StatusTethered => "TETH",
-        StatusId.StatusRattled => "RATL",
-        StatusId.StatusDrained => "DRN",
-        StatusId.StatusDisrupted => "DSRPT",
-        StatusId.DebuffWeaken => "WKN",
-        StatusId.DebuffSunder => "SND",
-        StatusId.DebuffSlow => "SLW",
-        StatusId.DebuffBlind => "BLD",
-        StatusId.DotBurn => "BRN",
-        StatusId.DotPoison => "PSN",
-        _ => id.ToString()
-    };
-
-    private static string GetFormationTooltip(FormationType formation) => formation switch
-    {
-        FormationType.Standard => "Standard [Aggro 33/33/33]: Balanced 1.00x stats on all Front slots.",
-        FormationType.Vanguard => "Vanguard [Aggro 55/25/20]: Slot 0 gets +40% PWR, 2x Counter Rate, -15% DEF.",
-        FormationType.Bulwark => "Bulwark [Aggro 33/33/33]: All Front slots gain +25% DEF & MDEF, -20% AGL.",
-        FormationType.Relay => "Relay [Aggro 33/33/33]: Slots 1 & 2 inherit Slot 0's EffAGL while S0 is alive & unmerged; all Front -40% DEF/MDEF.",
-        FormationType.Sanctum => "Sanctum [Aggro 45/40/15]: Slot 2 gains +35% INT & +35% Heal Power with minimal aggro.",
-        _ => formation.ToString()
-    };
-
-    private static string FormatItemEffect(string effectType, int amount) => effectType switch
-    {
-        "heal_hp" => $"+{amount} HP",
-        "restore_ap" => $"+{amount} AP",
-        "reduce_strain" => $"-{amount}% Strain",
-        "heal_hp_and_ap" => $"+{amount} HP & AP",
-        _ => $"{effectType} ({amount})"
-    };
-
-    private static string ResolveItemDisplayName(BalanceDatabase db, string itemId)
-    {
-        if (db.Consumables.TryGetValue(itemId, out ConsumableDefinition? c)) return c.Name;
-        if (db.Reagents.TryGetValue(itemId, out ReagentDefinition? r)) return r.Name;
-        if (db.Equipment.TryGetValue(itemId, out EquipmentDefinition? e)) return e.Name;
-        if (db.FishSpecies.TryGetValue(itemId, out FishSpeciesDefinition? f)) return f.Name;
-        if (db.FishingLures.TryGetValue(itemId, out FishingLureDefinition? l)) return l.Name;
-        if (db.FishingRods.TryGetValue(itemId, out FishingRodDefinition? rod)) return rod.Name;
-        return itemId;
-    }
-
-    private static Button CreateCommandButton(string text, string tooltip, Color color)
-    {
-        var btn = new Button
-        {
-            Text = text,
-            TooltipText = tooltip,
-            CustomMinimumSize = new Vector2(0.0f, 38.0f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            FocusMode = FocusModeEnum.All
-        };
-        btn.AddThemeFontSizeOverride("font_size", 13);
-        btn.AddThemeColorOverride("font_color", color);
-        return btn;
-    }
-
-    private static Control CreateMiniMeter(string labelText, int current, int max, Color fillColor)
-    {
-        var bar = new ProgressBar
-        {
-            MinValue = 0.0,
-            MaxValue = Math.Max(1, max),
-            Value = Math.Clamp(current, 0, Math.Max(1, max)),
-            ShowPercentage = false,
-            CustomMinimumSize = new Vector2(102.0f, 15.0f)
-        };
-        bar.AddThemeStyleboxOverride("fill", UiThemeFactory.CreateHudBarStyle(fillColor));
-
-        var lbl = new Label
-        {
-            Text = labelText,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        lbl.SetAnchorsPreset(LayoutPreset.FullRect);
-        lbl.AddThemeFontSizeOverride("font_size", 10);
-        bar.AddChild(lbl);
-        return bar;
-    }
-
-    private static StyleBoxFlat CreateHudPanelStyle(float alpha, Color? border = null) => new()
-    {
-        BgColor = new Color(UiThemeFactory.SlatePanel, alpha),
-        BorderColor = border ?? UiThemeFactory.AntiqueGold,
-        BorderWidthLeft = 2,
-        BorderWidthRight = 2,
-        BorderWidthTop = 2,
-        BorderWidthBottom = 2,
-        CornerRadiusTopLeft = 6,
-        CornerRadiusTopRight = 6,
-        CornerRadiusBottomLeft = 6,
-        CornerRadiusBottomRight = 6,
-        ContentMarginLeft = 8,
-        ContentMarginRight = 8,
-        ContentMarginTop = 6,
-        ContentMarginBottom = 6
-    };
-
-    private static StyleBoxFlat CreateCompactCardStyle(bool isSelected, Color borderColor, bool isFront) => new()
-    {
-        BgColor = isSelected
-            ? new Color(UiThemeFactory.SlateHover, 0.94f)
-            : new Color(isFront ? UiThemeFactory.SlateDark : UiThemeFactory.SlateVoid, 0.90f),
-        BorderColor = borderColor,
-        BorderWidthLeft = isSelected ? 3 : 2,
-        BorderWidthRight = 1,
-        BorderWidthTop = 1,
-        BorderWidthBottom = 1,
-        CornerRadiusTopLeft = 4,
-        CornerRadiusTopRight = 4,
-        CornerRadiusBottomLeft = 4,
-        CornerRadiusBottomRight = 4,
-        ContentMarginLeft = 5,
-        ContentMarginRight = 5,
-        ContentMarginTop = 2,
-        ContentMarginBottom = 2
-    };
-
-    private static StyleBoxFlat CreateBracketChipStyle(Color borderColor, bool glowing) => new()
-    {
-        BgColor = new Color(borderColor.Darkened(0.72f), glowing ? 0.94f : 0.88f),
-        BorderColor = borderColor,
-        BorderWidthLeft = glowing ? 3 : 2,
-        BorderWidthRight = glowing ? 3 : 2,
-        BorderWidthTop = glowing ? 2 : 1,
-        BorderWidthBottom = glowing ? 2 : 1,
-        CornerRadiusTopLeft = 5,
-        CornerRadiusTopRight = 5,
-        CornerRadiusBottomLeft = 5,
-        CornerRadiusBottomRight = 5,
-        ContentMarginLeft = 6,
-        ContentMarginRight = 6,
-        ContentMarginTop = 3,
-        ContentMarginBottom = 3,
-        ShadowSize = glowing ? 6 : 0,
-        ShadowColor = glowing ? new Color(borderColor, 0.45f) : Colors.Transparent
-    };
-
-    private static string Truncate(string s, int maxLen) =>
-        s.Length <= maxLen ? s : string.Concat(s.AsSpan(0, Math.Max(1, maxLen - 1)), "…");
-
-    private static string EscapeBbCode(string text) =>
-        text.Replace("[", "[lb]", StringComparison.Ordinal);
-
-    private static void ClearContainer(Node container)
-    {
-        for (int i = container.GetChildCount() - 1; i >= 0; i--)
-        {
-            Node child = container.GetChild(i);
-            if (child.IsQueuedForDeletion())
+            if (yIntervals.Count == 0)
             {
                 continue;
             }
 
-            if (child is CanvasItem ci)
+            yIntervals.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+            double mergedY = 0.0;
+            float curStart = yIntervals[0].Start;
+            float curEnd = yIntervals[0].End;
+            for (int j = 1; j < yIntervals.Count; j++)
             {
-                ci.Visible = false;
+                if (yIntervals[j].Start <= curEnd)
+                {
+                    curEnd = Math.Max(curEnd, yIntervals[j].End);
+                }
+                else
+                {
+                    mergedY += curEnd - curStart;
+                    curStart = yIntervals[j].Start;
+                    curEnd = yIntervals[j].End;
+                }
             }
 
-            child.QueueFree();
+            mergedY += curEnd - curStart;
+            totalArea += dx * mergedY;
         }
+
+        return totalArea;
     }
 }

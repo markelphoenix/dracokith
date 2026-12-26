@@ -238,3 +238,76 @@ public sealed class WorldSliceState
     [JsonPropertyName("triggered_banter_ids")]
     public HashSet<string> TriggeredBanterIds { get; set; } = new(StringComparer.Ordinal);
 }
+
+/// <summary>
+/// Persistent story-campaign onboarding state tracking active start mode, story stage,
+/// completed story beats, unlocked mechanic flags, unlocked zones, and active objective.
+/// Defaults to <see cref="GameStartMode.VerticalSliceSandbox"/> for legacy v1 save compatibility.
+/// </summary>
+public sealed class ProgressionState
+{
+    [JsonPropertyName("start_mode")]
+    public GameStartMode StartMode { get; set; } = GameStartMode.VerticalSliceSandbox;
+
+    [JsonPropertyName("current_story_stage")]
+    public int CurrentStoryStage { get; set; } = 5;
+
+    [JsonPropertyName("completed_story_beat_ids")]
+    public HashSet<string> CompletedStoryBeatIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("unlocked_feature_flags")]
+    public HashSet<string> UnlockedFeatureFlags { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("unlocked_zone_ids")]
+    public HashSet<string> UnlockedZoneIds { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("active_objective_beat_id")]
+    public string? ActiveObjectiveBeatId { get; set; }
+
+    [JsonPropertyName("current_objective_text")]
+    public string? CurrentObjectiveText { get; set; }
+
+    public void EnsureCollectionsNormalized()
+    {
+        CompletedStoryBeatIds = CompletedStoryBeatIds is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : new HashSet<string>(CompletedStoryBeatIds.Where(s => !string.IsNullOrWhiteSpace(s)), StringComparer.Ordinal);
+
+        UnlockedFeatureFlags = UnlockedFeatureFlags is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : new HashSet<string>(UnlockedFeatureFlags.Where(s => !string.IsNullOrWhiteSpace(s)), StringComparer.Ordinal);
+
+        UnlockedZoneIds = UnlockedZoneIds is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : new HashSet<string>(UnlockedZoneIds.Where(s => !string.IsNullOrWhiteSpace(s)), StringComparer.Ordinal);
+    }
+
+    public bool HasFeature(string featureFlag)
+    {
+        if (string.IsNullOrWhiteSpace(featureFlag))
+        {
+            return false;
+        }
+
+        return StartMode == GameStartMode.VerticalSliceSandbox ||
+               (UnlockedFeatureFlags is not null && UnlockedFeatureFlags.Contains(featureFlag));
+    }
+
+    public bool IsZoneUnlocked(string zoneId)
+    {
+        if (string.IsNullOrWhiteSpace(zoneId))
+        {
+            return false;
+        }
+
+        return StartMode == GameStartMode.VerticalSliceSandbox ||
+               (UnlockedZoneIds is not null && UnlockedZoneIds.Contains(zoneId));
+    }
+
+    public bool IsBeatCompleted(string beatId)
+    {
+        return !string.IsNullOrWhiteSpace(beatId) &&
+               CompletedStoryBeatIds is not null &&
+               CompletedStoryBeatIds.Contains(beatId);
+    }
+}

@@ -700,6 +700,147 @@ public static class BalanceDataLoader
             }
         }
 
+        foreach (StoryBeatDefinition beat in db.StoryBeats.Values)
+        {
+            if (beat.StageIndex < 0)
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.stage_index must be >= 0 (got {beat.StageIndex}).");
+            }
+
+            if (string.IsNullOrWhiteSpace(beat.Title))
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.title cannot be empty or whitespace.");
+            }
+
+            if (string.IsNullOrWhiteSpace(beat.ZoneId) || !db.Zones.ContainsKey(beat.ZoneId))
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.zone_id references unknown zone '{beat.ZoneId}'.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(beat.RecruitHeroId) && !db.Heroes.ContainsKey(beat.RecruitHeroId))
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.recruit_hero_id references unknown hero '{beat.RecruitHeroId}'.");
+            }
+
+            if (beat.UnlocksFeatureFlags is null)
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.unlocks_feature_flags cannot be null.");
+            }
+            else
+            {
+                foreach (string flag in beat.UnlocksFeatureFlags)
+                {
+                    if (string.IsNullOrWhiteSpace(flag) || !CanonicalFeatureFlags.All.Contains(flag))
+                    {
+                        errors.Add($"world_slice.json:story_beats.{beat.Id}.unlocks_feature_flags references unknown feature flag '{flag}'.");
+                    }
+                }
+            }
+
+            if (beat.UnlocksZoneIds is null)
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.unlocks_zone_ids cannot be null.");
+            }
+            else
+            {
+                foreach (string zoneId in beat.UnlocksZoneIds)
+                {
+                    if (string.IsNullOrWhiteSpace(zoneId) || !db.Zones.ContainsKey(zoneId))
+                    {
+                        errors.Add($"world_slice.json:story_beats.{beat.Id}.unlocks_zone_ids references unknown zone '{zoneId}'.");
+                    }
+                }
+            }
+
+            if (beat.UnlocksAspectIds is null)
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.unlocks_aspect_ids cannot be null.");
+            }
+            else
+            {
+                foreach (string aspectId in beat.UnlocksAspectIds)
+                {
+                    if (!db.HasAspect(aspectId))
+                    {
+                        errors.Add($"world_slice.json:story_beats.{beat.Id}.unlocks_aspect_ids references unknown aspect '{aspectId}'.");
+                    }
+                }
+            }
+
+            if (beat.UnlocksMentorIds is null)
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.unlocks_mentor_ids cannot be null.");
+            }
+            else
+            {
+                foreach (string mentorId in beat.UnlocksMentorIds)
+                {
+                    if (string.IsNullOrWhiteSpace(mentorId) || !db.Mentors.ContainsKey(mentorId))
+                    {
+                        errors.Add($"world_slice.json:story_beats.{beat.Id}.unlocks_mentor_ids references unknown mentor '{mentorId}'.");
+                    }
+                }
+            }
+
+            if (beat.DialogueLines is null || beat.DialogueLines.Count == 0)
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.dialogue_lines must contain at least one dialogue line.");
+            }
+            else
+            {
+                for (int i = 0; i < beat.DialogueLines.Count; i++)
+                {
+                    DialogueLine? line = beat.DialogueLines[i];
+                    if (line is null || string.IsNullOrWhiteSpace(line.Text))
+                    {
+                        errors.Add($"world_slice.json:story_beats.{beat.Id}.dialogue_lines[{i}].text cannot be empty or whitespace.");
+                    }
+                }
+            }
+
+            if (beat.PrerequisiteBeatIds is null)
+            {
+                errors.Add($"world_slice.json:story_beats.{beat.Id}.prerequisite_beat_ids cannot be null.");
+            }
+            else
+            {
+                foreach (string prereqId in beat.PrerequisiteBeatIds)
+                {
+                    if (string.IsNullOrWhiteSpace(prereqId))
+                    {
+                        errors.Add($"world_slice.json:story_beats.{beat.Id}.prerequisite_beat_ids contains an empty or null story beat ID.");
+                    }
+                    else if (string.Equals(prereqId, beat.Id, StringComparison.Ordinal))
+                    {
+                        errors.Add($"world_slice.json:story_beats.{beat.Id}.prerequisite_beat_ids contains a self-referencing cycle '{prereqId}'.");
+                    }
+                    else if (!db.StoryBeats.ContainsKey(prereqId))
+                    {
+                        errors.Add($"world_slice.json:story_beats.{beat.Id}.prerequisite_beat_ids references unknown story beat '{prereqId}'.");
+                    }
+                }
+            }
+
+            ValidateStoryBeatTriggerTarget(
+                $"world_slice.json:story_beats.{beat.Id}.trigger_target_id",
+                beat.TriggerType,
+                beat.TriggerTargetId,
+                db,
+                errors);
+
+            if (beat.AlternateTriggerType is { } altType)
+            {
+                ValidateStoryBeatTriggerTarget(
+                    $"world_slice.json:story_beats.{beat.Id}.alternate_trigger_target_id",
+                    altType,
+                    beat.AlternateTriggerTargetId,
+                    db,
+                    errors);
+            }
+        }
+
+        ValidateStoryBeatPrerequisiteCycles(db, errors);
+
         return errors.Count == 0
             ? BalanceValidationResult.Valid
             : new BalanceValidationResult(false, errors);
@@ -785,6 +926,95 @@ public static class BalanceDataLoader
         if (!db.HasItem(itemId))
         {
             errors.Add($"{context} references unknown item '{itemId}'.");
+        }
+    }
+
+    private static void ValidateStoryBeatTriggerTarget(
+        string context,
+        StoryBeatTriggerType triggerType,
+        string? targetId,
+        BalanceDatabase db,
+        List<string> errors)
+    {
+        switch (triggerType)
+        {
+            case StoryBeatTriggerType.OnZoneEnter:
+                if (string.IsNullOrWhiteSpace(targetId) || !db.Zones.ContainsKey(targetId))
+                {
+                    errors.Add($"{context} (OnZoneEnter) references unknown zone '{targetId}'.");
+                }
+                break;
+            case StoryBeatTriggerType.OnPackDefeated:
+                if (string.IsNullOrWhiteSpace(targetId) || !db.EncounterPacks.ContainsKey(targetId))
+                {
+                    errors.Add($"{context} (OnPackDefeated) references unknown encounter pack '{targetId}'.");
+                }
+                break;
+            case StoryBeatTriggerType.OnObstacleCleared:
+                if (string.IsNullOrWhiteSpace(targetId) || !db.FieldObstacles.ContainsKey(targetId))
+                {
+                    errors.Add($"{context} (OnObstacleCleared) references unknown field obstacle '{targetId}'.");
+                }
+                break;
+            case StoryBeatTriggerType.OnShrineLooted:
+                if (string.IsNullOrWhiteSpace(targetId) || !db.AspectShrines.ContainsKey(targetId))
+                {
+                    errors.Add($"{context} (OnShrineLooted) references unknown aspect shrine '{targetId}'.");
+                }
+                break;
+        }
+    }
+
+    private static void ValidateStoryBeatPrerequisiteCycles(BalanceDatabase db, List<string> errors)
+    {
+        // 0 = Unvisited, 1 = Visiting (on current DFS stack), 2 = Visited
+        var color = new Dictionary<string, int>(StringComparer.Ordinal);
+        var reportedCycles = new HashSet<string>(StringComparer.Ordinal);
+
+        void Dfs(string beatId, List<string> stack)
+        {
+            color[beatId] = 1;
+            stack.Add(beatId);
+
+            if (db.StoryBeats.TryGetValue(beatId, out StoryBeatDefinition? beat) &&
+                beat.PrerequisiteBeatIds is not null)
+            {
+                foreach (string prereqId in beat.PrerequisiteBeatIds)
+                {
+                    if (string.IsNullOrWhiteSpace(prereqId) ||
+                        !db.StoryBeats.ContainsKey(prereqId) ||
+                        string.Equals(prereqId, beatId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    int nextColor = color.TryGetValue(prereqId, out int c) ? c : 0;
+                    if (nextColor == 1)
+                    {
+                        int cycleStart = stack.IndexOf(prereqId);
+                        string cyclePath = string.Join(" -> ", stack.Skip(cycleStart).Append(prereqId));
+                        if (reportedCycles.Add(cyclePath))
+                        {
+                            errors.Add($"world_slice.json:story_beats contains prerequisite cycle: {cyclePath}.");
+                        }
+                    }
+                    else if (nextColor == 0)
+                    {
+                        Dfs(prereqId, stack);
+                    }
+                }
+            }
+
+            stack.RemoveAt(stack.Count - 1);
+            color[beatId] = 2;
+        }
+
+        foreach (string beatId in db.StoryBeats.Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            if (!color.TryGetValue(beatId, out int c) || c == 0)
+            {
+                Dfs(beatId, []);
+            }
         }
     }
 }

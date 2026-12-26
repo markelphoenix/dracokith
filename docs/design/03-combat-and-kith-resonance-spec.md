@@ -1,9 +1,10 @@
 # `dracokith` — Combat, Aspect Loom, Kith Resonance & Data Schema Specification
 
-> **Status:** **CANONICAL WAVE 1 SPECIFICATION** (Direct C# Implementation Blueprint for `Dracokith.Core` on `.NET 10` & `data/*.json`)  
+> **Status:** **CANONICAL SPECIFICATION** (Direct C# Implementation Blueprint for `Dracokith.Core` on `.NET 10` & `data/*.json`; Updated for Variable Party Size `1..6` & Story Progression)  
 > **Governing Charter:** [`01-decision-charter.md`](./01-decision-charter.md) (100% Locked — Zero Drift)  
 > **Companion Cast & Slice Spec:** [`02-working-cast-and-slice-spec.md`](./02-working-cast-and-slice-spec.md)  
-> **Determinism Mandate:** Every simulation module in `Dracokith.Core` (`CombatEngine`, `AspectLoom`, `StrainEngine`, `ComboResolver`, `MentorProgression`, `FishingEngine`, `HavenEngine`, `SaveState`) is pure C# with zero Godot runtime dependency and injected `IDeterministicRng` so `dotnet test` reproduces every formula to the exact integer.
+> **Companion UI & Onboarding Spec:** [`04-combat-ui-and-onboarding-spec.md`](./04-combat-ui-and-onboarding-spec.md)  
+> **Determinism Mandate:** Every simulation module in `Dracokith.Core` (`CombatEngine`, `AspectLoom`, `StrainEngine`, `ComboResolver`, `MentorProgression`, `StoryProgressionEngine`, `FishingEngine`, `HavenEngine`, `SaveState`) is pure C# with zero Godot runtime dependency and injected `IDeterministicRng` so `dotnet test` reproduces every formula to the exact integer.
 
 ---
 
@@ -69,8 +70,8 @@
   - **Worked Check:** Brenna (`BaseAGL 18`, heavy armor `Weight 14`, `weightPenalty = 7`) -> `EffAGL = 11`. Equipping `acc_featherweight_harness` (`Weight -8`, `stat_bonuses.agl = +4` -> `totalWeight = 6`, `weightPenalty = 3`, `18 + 4 - 3`) raises `EffAGL` to `19`. Torin (`BaseAGL 44`, light gear `Weight 4`, `weightPenalty = 2`) -> `EffAGL = 42` (`52` under `buff_haste`).
 
 ### 2.2 Pure 3 Front / 3 Back Isometric Lanes (Zero Spatial Hazards or Knockback)
-- **Slots:** Front Row = indices `0, 1, 2`; Back Row = indices `3, 4, 5`.
-- **Zero-Cost Round-Start Swaps:** Before locking orders each round, the player may swap any Front slot with any Back slot freely (`0 AP`, `0` turn cost; cannot swap out a `Merged` Bond-Hybrid partner while transformed).
+- **Slots:** Front Row = indices `0, 1, 2`; Back Row = indices `3, 4, 5`. Both `FrontIndices` and `BackIndices` are always length `3`; vacant slots use sentinel `PartyState.EmptySlot = -1` (§2.2.1).
+- **Zero-Cost Round-Start Swaps:** Before locking orders each round, the player may swap slots freely (`0 AP`, `0` turn cost; cannot swap a `Merged` Bond-Hybrid partner while transformed, cannot move an active transformed Dragon [`IsDragon == true`] into Back-Row slots `3..5` without `Revert`ing first [Front↔Front `0..2` remains legal], and cannot leave the Front Row with `0` living targetable heroes — see §2.2.1).
 - **Back-Row Concentration (`CP`) Regen (End of Round, for every living Back-Row hero):**
   - Hero base `BackRowCpRate` sits strictly in `[0.12, 0.20]`: `hero_brenna`/`hero_torin` = `0.12`, `hero_kael`/`hero_juno` = `0.15`, `hero_lyra`/`hero_nyssa` = `0.20`.
   - Meal/Mentor/Accessory bonuses add flat rate capped at `0.35` (`Math.Min(0.35, BaseCpRate + BonusCpRate)`).
@@ -78,12 +79,52 @@
   - `HpRecovered = Math.Max(1, (int)Math.Ceiling(EffectiveMaxHP * 0.05))`
   - Back-Row units are **strictly untargetable** by enemy attacks while at least 1 Front-Row unit is alive.
 - **Emergency Back-Row Vault on Front-Row Collapse:**
-  - Triggered immediately whenever all 3 Front-Row slots (`0..2`) have `HP == 0` and at least 1 Back-Row slot (`3..5`) has `HP > 0`.
-  - Swaps `(3<->0, 4<->1, 5<->2)`. Every living vaulted hero receives `status_rattled` (`1` round: `DEF * 0.75`, `AGL * 0.75`).
-  - Battle ends in Defeat **only** when all 6 heroes reach `0 HP` simultaneously (or `Ironbound` Overburn triggers).
+  - Triggered immediately whenever all occupied Front-Row slots (`0..2`) have `HP == 0` (or are vacant `-1`) and at least 1 occupied Back-Row slot (`3..5`) has `HP > 0`.
+  - Swaps `(3<->0, 4<->1, 5<->2)` across the length-3 arrays (leaving vacant slots as `-1` cleanly when `PartySize < 6`). Every living vaulted hero receives `status_rattled` (`1` round: `DEF * 0.75`, `AGL * 0.75`).
+  - Battle ends in Defeat **only** when all recruited heroes (`Party.Heroes.Count`, `1..6`) reach `0 HP` simultaneously (including Front-Row collapse with `0` living Back-Row reserves) or when `difficulty_ironbound` Overburn triggers.
+
+### 2.2.1 Variable Party Size (`1..6` Heroes) & Progressive Onboarding Rules
+Because default `StoryCampaign` organically grows the party from `1 → 6` heroes (`beat_00_valley_arrival`..`beat_05_recruit_nyssa_bond`), every simulation rule in `Dracokith.Core` enforces eight deterministic variable-party invariants (while `VerticalSliceSandbox` runs the exact same rules at `PartySize == 6` with all flags active):
+
+1. **Vacant Slot Sentinel Invariant (`PartyState.EmptySlot = -1`):**
+   - `PartyState.FrontIndices` and `PartyState.BackIndices` (and `CombatState.FrontIndices`/`BackIndices`) are **ALWAYS length `3`**.
+   - Every unoccupied slot MUST store `PartyState.EmptySlot` (`-1`), never stale out-of-range indices (`>= Party.Heroes.Count`).
+   - `PartyState` exposes `HasHero(string heroId)`, `GetHeroSlotIndex(string heroId)`, `EnsureSlotArraysNormalized()` (clamps invalid or duplicate indices to `-1` and guarantees at least one valid Front occupant whenever `Heroes.Count > 0`), and `AssignHeroToFirstOpenSlot(int partyListIndex)` (fills Front `0 → 1 → 2` first, then Back `3 → 4 → 5`).
+   - `CombatEngine.StartBattle` skips `-1` entries when constructing `slotByPartyIdx` and builds combatants strictly for currently recruited `game.Party.Heroes` (`1..6`).
+2. **Hero↔Empty Slot Swaps, Active-Dragon & Empty Front-Row Guards (`FormationRules.CanSwapSlots` / `TrySwapSlots`):**
+   - For parties of `1..5` heroes (including Front↔Empty-Front repositioning at `PartySize == 1` or placing a caster into Front Slot `2` for `formation_sanctum` / reorganizing after a partial-Back-Row Vault), swapping an occupied slot with a vacant `-1` slot IS allowed, subject to five strict guards (`FormationRules.cs:389–441`):
+     1. **No Vacant-to-Vacant Swaps:** At least one of `slotA`, `slotB` must hold a hero (`heroIdx >= 0`).
+     2. **Empty Front-Row Guard:** A swap MUST be rejected if it would leave `0` living, unmerged heroes in Front-Row slots `0..2` (for example, swapping the sole living Front hero into an empty Back slot is strictly forbidden).
+     3. **Merged Guard:** Neither slot may hold an `IsMerged` (`chassis_bond`) partner (`heroA?.IsMerged == true || heroB?.IsMerged == true`).
+     4. **Active-Dragon Back-Row Swap Guard (`FormationRules.cs:420–423`):** An active transformed Dragon (`hero.IsDragon == true`) may legally swap Front↔Front (`0..2`), but **cannot swap into Back-Row slots `3..5`** (`(heroA?.IsDragon == true && slotB >= 3) || (heroB?.IsDragon == true && slotA >= 3)`) without using `Revert` first.
+     5. **Reserve-Lane Gate (Core vs. Combat HUD):** Core `FormationRules.CanSwapSlots` (`FormationRules.cs:403–406`) gates Back-Row swaps (`slotA >= 3 || slotB >= 3`) strictly on `state.IsReserveLanesAllowed` (`game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes)` — permitting Back-Row swaps in unlocked-feature states even at `PartySize == 3`, e.g., moving a KO'd ally to an open Back slot), whereas **Combat HUD** hides Back-Row UI and inline Row Swap controls whenever `PartySize < 4 || !game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes)`. Swapping clears any queued order on the swapped Front/Back slots (plus stale `chassis_bond` transforms if the targeted partner leaves Front) and refunds its `ReservedStrainCost` immediately.
+3. **Partial Back-Row Emergency Vault (`0..2` Living Back Reserves):**
+   - When all occupied Front-Row slots hit `0 HP`:
+     - **If `0` living Back-Row heroes exist** (`PartySize <= 3` or all Back heroes are KO'd): `ShouldTriggerEmergencyVault` returns `false`; battle terminates immediately in `CombatOutcome.Defeat` (zero out-of-bounds or empty-front soft-lock).
+     - **If `1` or `2` living Back-Row heroes exist** (`PartySize == 4` or `5`, or partial KOs): `ExecuteEmergencyVault` swaps `(3<->0, 4<->1, 5<->2)` across the length-3 arrays; each living vaulted hero moves cleanly into its corresponding Front slot (`0..2`) with `status_rattled` (`1` round), vacant slots remain `-1`, and `FormationRules.GetAggroProbabilities` dynamically normalizes targeting across remaining living Front heroes (`100%` if only 1 survives).
+4. **Formation Gating (`PartySize == 1` & `feature_formations`):**
+   - Combat HUD hides non-Standard formations whenever `PartySize == 1` OR `!game.Progression.HasFeature(CanonicalFeatureFlags.Formations)`. `CombatEngine.SwitchFormation` (`CombatEngine.cs:308–316`) enforces both `!game.Progression.HasFeature(CanonicalFeatureFlags.Formations)` and the `PartySize <= 1` non-Standard formation guard (`(state.Heroes.Count <= 1 || game.Party.Heroes.Count <= 1) && formation != FormationType.Standard`), locking Stage 0 Solo Kael (and any single-hero state) cleanly to `formation_standard`.
+   - Once `PartySize >= 2` and `feature_formations` unlocks (Stage 2 in `StoryCampaign`, Frame 1 in `VerticalSliceSandbox`), all 5 free-swap formations are active (`FormationRules.ResolveRelayEffectiveAgl` null-checks Front Slot `0` cleanly when unoccupied).
+5. **Reserve Vent Gating (`PartySize < 4`, `feature_reserve_lanes`, & Dynamic `minVentCost`):**
+   - Queuing a Back-Row Reserve Vent requires: (a) at least 1 living, non-merged, non-Dragon, off-cooldown Back-Row hero (unlocked organically at Stage 3 when `PartySize >= 4`), (b) `game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes)` and `HasFeature(CanonicalFeatureFlags.KithResonance)`, and (c) `AvailableStrain >= ventSkill.StrainCost` (plus `!HasQueuedReserveVent`).
+   - Define `minVentCost` dynamically as **`min(vent.StrainCost)` across currently living, non-merged, off-cooldown Back-Row heroes** (never hardcoded to `20` — at Stage 3 when `hero_brenna` is solo in Back Slot `3`, `minVentCost == 25` for `vent_brenna_stonewall_vent`; swapping `hero_kael` or `hero_torin` into Back Row lowers `minVentCost` to `20`).
+   - Combat HUD surfaces the contextual `✦ Vent [R]` pill ONLY when `BackRow >= 1 && HasFeature(feature_reserve_lanes) && (AvailableStrain >= minVentCost || QueuedReserveVent != null)` (see [`04-combat-ui-and-onboarding-spec.md`](./04-combat-ui-and-onboarding-spec.md) §3).
+6. **`chassis_bond` Ally-Resonance Hybrid Partner Gating:**
+   - Selecting `chassis_bond` requires `game.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom)`, `chassis_bond` in `UnlockedAspectIds`, AND **`LivingFront >= 2`** (Kael plus `>= 1` currently recruited, living, unmerged Front-Row companion).
+   - Both `AspectLoomEngine.PreviewSplice` and `AspectLoomModalController` restrict selectable partners exclusively to currently recruited living Front-Row heroes (never unrecruited, KO'd, or Back-Row companions).
+7. **Dynamic Victory / EXP Scaling & Unrecruited-Hero Isolation (Zero Bench Rot):**
+   - `MentorEngine.AwardPartyExp` and `MicroContinentEngine.TryInstantFieldClear` award `100%` (or `50%` Field-Clear) EXP strictly to recruited heroes in `game.Party.Heroes` (`1..6`).
+   - `CombatEngine.FinalizeBattle` emits dynamic singular/plural party-count victory telemetry: `"+{baseExp} EXP (1 hero)"` when `partyCount == 1` and `"+{baseExp} EXP (all {count} heroes)"` when `partyCount >= 2` (instead of hardcoded `"all 6"`).
+   - Efficiency Bonus (`<= ParRounds`, `0` active KOs, `>= 1` Combo Chain) naturally activates once `PartySize >= 2` and `feature_elemental_combos` unlocks.
+   - `StoryProgressionEngine.RecruitHero` initializes each new companion at **`PartyLeaderLevel`** (matching Kael's current level, `MentorHistory = [(null, L - 1)]`, default equipment equipped, Bond Rank 1, assigned via `AssignHeroToFirstOpenSlot`) — preserving **zero bench rot** and **zero catch-up grind**.
+   - Unrecruited heroes are strictly isolated in `BondEngine` (`RecordFavoriteMealBond`, `GetAvailableVignettes`, `GetAvailableCampfireBanter` requiring all `participant_hero_ids` recruited) and `MicroContinentEngine.SelectMoralChoice`.
+8. **Core Progression Feature-Gate Enforcement (`GameStartMode`):**
+   - `GameState.Progression.HasFeature(flag)` returns `true` unconditionally in `GameStartMode.VerticalSliceSandbox` (preserving 100% backward compatibility for all 38 existing tests and legacy v1 saves) and checks `UnlockedFeatureFlags.Contains(flag)` in `GameStartMode.StoryCampaign`.
+   - Enforced in `CombatEngine` (`feature_hero_skills`, `feature_scan_codex`, `feature_elemental_combos`, `feature_dragon_loom`, `feature_formations`, `feature_kith_resonance`, `feature_reserve_lanes`) and `MicroContinentEngine.TravelToZone` (`StoryProgressionEngine.IsZoneAccessible`, with `bypassProgressionGate: true` for F1 Playtest warps).
+   - UI disclosure per stage `0..5` is specified in [`04-combat-ui-and-onboarding-spec.md`](./04-combat-ui-and-onboarding-spec.md) §6.
 
 ### 2.3 The 5 Free-Swap Formations, Counter Attacks & Proportional Aggro Retargeting
-Switching formations is a free round-start action (`0 AP`, `0` turn cost).
+Switching formations is a free round-start action (`0 AP`, `0` turn cost). Hidden in Combat HUD when `PartySize == 1` or `!Progression.HasFeature(CanonicalFeatureFlags.Formations)`; enforced in `CombatEngine.SwitchFormation` via `HasFeature(CanonicalFeatureFlags.Formations)` and the `PartySize <= 1` non-Standard formation guard (§2.2.1).
 
 | Formation ID | Display Name | Aggro Weights `[S0, S1, S2]` | Slot Modifiers |
 | :--- | :--- | :---: | :--- |
@@ -115,8 +156,8 @@ Switching formations is a free round-start action (`0 AP`, `0` turn cost).
   ```
 - **Stagger-Break EX Turn:** Breaking a boss's Stagger Shield / triggering `status_disrupted` grants the acting hero 1 immediate EX Turn if `hero.ExCooldownRounds == 0`.
 - **Cooldown Rule:** Executing any earned EX Turn sets `hero.ExCooldownRounds = 1` (preventing consecutive-round infinite EX loops; decrements by `1` at the end of the next round).
-- **Field-Strike Opening EX Ambush:** Striking a roaming pack (`PartyAvgLevel - Pack.Level < 8`) starts Round 1 with a **Non-Bankable Opening EX Turn** for all 3 Front-Row heroes before enemy actions (`ExCooldownRounds` is NOT set).
-- **Instant Field-Clear:** If `PartyAvgLevel - Pack.Level >= 8`, striking the pack defeats it immediately on the field (`0` battle transition, `(int)Math.Ceiling(BaseExp * 0.50)` to all 6 heroes, `100%` drops, `+1` Haven Tick).
+- **Field-Strike Opening EX Ambush:** Striking a roaming pack (`PartyAvgLevel - Pack.Level < 8`) starts Round 1 with a **Non-Bankable Opening EX Turn** for all living occupied Front-Row heroes (`1..3`) before enemy actions (`ExCooldownRounds` is NOT set).
+- **Instant Field-Clear:** If `PartyAvgLevel - Pack.Level >= 8`, striking the pack defeats it immediately on the field (`0` battle transition, `(int)Math.Ceiling(BaseExp * 0.50)` to all currently recruited heroes (`1..6`), `100%` drops, `+1` Haven Tick).
 
 ---
 
@@ -241,7 +282,7 @@ Switching formations is a free round-start action (`0 AP`, `0` turn cost).
 
 ### 4.1 Exact 4-Phase Round Execution & Deterministic Linking Rule
 To guarantee Back-Row Reserve Vents always affect initiative (`vent_torin_slipstream_vent`) and stabilize Kael *before* fast Dragon turns (`hybrid_torin`), every combat round resolves in **4 strict deterministic phases**:
-- **Phase 0 (Round Start & Command Input):** Free Front/Back swaps, free Formation switch, and player order selection (`3` Front-Row orders + optional `1` Back-Row Reserve Vent order; Strain-Reservation validated here).
+- **Phase 0 (Round Start & Command Input):** Free Front/Back swaps, free Formation switch (when unlocked and `PartySize >= 2`), and player order selection (`1..3` living occupied Front-Row orders + optional `1` Back-Row Reserve Vent order only when `PartySize >= 4` and `feature_reserve_lanes` is unlocked; Strain-Reservation validated here).
 - **Phase 1 (Dedicated Pre-Action Reserve Vent Step):** If a Back-Row Reserve Vent was queued, it executes **first—strictly before Phase 2 Initiative Ribbon sorting and before any Dragon turn start**. This guarantees `vent_torin_slipstream_vent` (`buff_haste` + `+10` round Priority bonus) reshapes Phase 2 turn order, and `vent_lyra_serene_draft` / `vent_nyssa_root_grounding` / `vent_juno_heat_sink` always vent Strain or apply `status_tethered` before Kael's Dragon turn start!
 - **Phase 2 (Main Initiative Ribbon Execution):**
   - Sort all queued Front-Row hero actions + living enemy actions descending by `InitiativeScore = actor.EffAGL + skill.PriorityOffset + roundPriorityBonus` (`fast: +15`, `standard: 0`, `heavy: -15`).
@@ -276,7 +317,7 @@ To guarantee Back-Row Reserve Vents always affect initiative (`vent_torin_slipst
     - `earth -> fire -> wind` (Gale Dragon) => `catastrophe_supernova` (*Supernova Tempest*, `0.78` Breath-blended AoE, `pierces_flat_barrier = true`)
   - **`catalyst_ascend` 2-Step Escalation Rule:** When `catalyst_ascend` is slotted (`enables_two_step_catastrophe = true`, ideal for 2-actor `chassis_bond` Hybrid formations!), a 2-step clockwise chain `Ally(E2) -> Ascended Dragon(E3)` escalates directly into the Tier-4 Catastrophe for `E3`!
 - **Buff Broadcasting (Locked Cap):**
-  - Chaining a single-target buff (`buff_might`, `buff_aegis`, `buff_haste`, `buff_focus`) into a party heal/rally (`skill_lyra_windchime_rally`, `skill_codex_hearth_chorus`) applies that buff to **all 3 Front-Row allies** for `3` turns.
+  - Chaining a single-target buff (`buff_might`, `buff_aegis`, `buff_haste`, `buff_focus`) into a party heal/rally (`skill_lyra_windchime_rally`, `skill_codex_hearth_chorus`) applies that buff to **all living occupied Front-Row allies (`1..3`)** for `3` turns.
   - Chaining `buff_ward_100` (100% single-target invulnerability, `2-turn` personal cooldown) into a party heal/rally **explicitly caps the broadcast to `buff_barrier_50`** (`50%` Damage Barrier, `1` turn) across the Front Row.
 
 ---
@@ -330,7 +371,7 @@ To guarantee Back-Row Reserve Vents always affect initiative (`vent_torin_slipst
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `chassis_whelp` | `1.35` | `1.25` | `1.20` | `1.25` | `1.20` | `1.05` | `skill_drg_breath` (`0.38` Breath AoE, `+10` Strain), `skill_drg_scale_fang` (`1.35x` Phys + 20% drain, `+8` Strain) |
 | `chassis_vanguard` | `1.25` | `1.45` | `1.15` | `1.10` | `1.05` | `1.25` | `skill_drg_rending_dive` (`1.60x` Phys `+25%` Crit, `+12` Strain), `skill_drg_overclock_cleave` (`2.10x` Phys, `0.35` Armor Pierce, `+18` Strain) |
-| `chassis_bond` | *(See Hybrid)* | *(See Hybrid)* | *(See Hybrid)* | *(See Hybrid)* | *(See Hybrid)* | *(See Hybrid)* | Requires `>= 1` living Front-Row partner. Scales Kael's effective human stats × chosen `hybrid_*` multipliers. If no Affinity is slotted, `skill_drg_breath` inherits partner's primary fixed element; if an Affinity IS slotted, `skill_drg_breath` uses the Affinity element while the Hybrid Art retains its signature element. |
+| `chassis_bond` | *(See Hybrid)* | *(See Hybrid)* | *(See Hybrid)* | *(See Hybrid)* | *(See Hybrid)* | *(See Hybrid)* | Requires **`LivingFront >= 2`** (Kael + `>= 1` currently recruited living unmerged Front-Row companion; unrecruited, KO'd, and Back-Row heroes excluded — §2.2.1). Scales Kael's effective human stats × chosen `hybrid_*` multipliers. If no Affinity is slotted, `skill_drg_breath` inherits partner's primary fixed element; if an Affinity IS slotted, `skill_drg_breath` uses the Affinity element while the Hybrid Art retains its signature element. |
 
 #### 5 Ally-Resonance Hybrids (`chassis_bond` + Partner; `+0.05` all stats if Partner `BondRank >= 2`)
 | Hybrid ID | Partner | HP | PWR | DEF | INT | MDEF | AGL | Signature Hybrid Art & Passive |
@@ -376,7 +417,7 @@ Every `(Chassis, Affinity, Catalyst)` tuple (`3 × 4 × 3 = 36` full recipes, pl
 | `hero_nyssa` | `100 / 40 / 11 / 17 / 19 / 17 / 8 / 10` | `17 / 7 / 1 / 1 / 3 / 3 / 2 / 2` | `253 / 103 / 20 / 26 / 46 / 44 / 26 / 28` | `6` (`23`) | `0.20` / `0.05` |
 
 ### 6.2 Per-Hero Base Skills, Front-Row Kith Arts, Back-Row Reserve Vents & Passive Reserve Assists
-- **Round Action Economy:** `3` Front-Row Orders (Phase 2) + **`1` Optional Back-Row Reserve Vent Order/Round** (executes in **Phase 1** before Initiative sorting & Dragon turn start, consumes `BattleStrain`, `0 AP`, subject to §5.1 Strain-Reservation) + automatic **Passive Reserve Assists** (at most once per round per Back-Row hero when its trigger fires).
+- **Round Action Economy:** `1..3` Front-Row Orders (Phase 2, matching living occupied Front slots) + **`1` Optional Back-Row Reserve Vent Order/Round** (gated by `PartySize >= 4` and `feature_reserve_lanes`; executes in **Phase 1** before Initiative sorting & Dragon turn start, consumes `BattleStrain`, `0 AP`, subject to §5.1 Strain-Reservation) + automatic **Passive Reserve Assists** (at most once per round per living Back-Row hero when its trigger fires).
 - **Fixed Character Elements:** Every companion's Kith Art and Reserve Vent ALWAYS retains their fixed element regardless of Kael's active Dragon Affinity!
 
 | Hero (Fixed Elem) | Base Active Skills (`AP` Cost) | Front-Row Kith Art (`0 AP`, Consumes Strain) | Back-Row Reserve Vent (`0 AP`, Phase 1 Order) | Automatic Passive Reserve Assist |
@@ -404,7 +445,7 @@ Every `(Chassis, Affinity, Catalyst)` tuple (`3 × 4 × 3 = 36` full recipes, pl
   - `skill_codex_venom_mist` (`boss_mire_broodmother`, `1` pip): Water AoE `1.25x` + `+65` Poison buildup (`8 AP`).
   - `skill_codex_aegis_pulse` (`boss_aegis_warden`, `2` pips): `1.40x` Earth AoE + self `buff_barrier_35` (`9 AP`).
   - `skill_codex_severing_gale` (`boss_hollow_arbiter`, `2` pips): `1.85x` Wind 3-hit, `+15` Priority, `+25%` Crit (`10 AP`).
-- **Open Slotting Rule:** Every unlocked Codex & Mentor skill enters the shared `PartySkillCodex`. Any hero equips up to **`8` Active Skills** freely at Camp/Haven (`0` Skill Ink cost, **ZERO singleton caps** — all 6 heroes may simultaneously equip the same skill!).
+- **Open Slotting Rule:** Every unlocked Codex & Mentor skill enters the shared `PartySkillCodex`. Any recruited hero equips up to **`8` Active Skills** freely at Camp/Haven (`0` Skill Ink cost, **ZERO singleton caps** — all recruited heroes, up to all 6, may simultaneously equip the same skill!).
 
 ### 7.2 The 3 Vertical-Slice Task-Based Mentors (`data/mentors.json`)
 All stat modifiers are strictly bounded, 100% visible with live 10-level previews, freely switchable at Camp once recruited, and safely reversible via Haven's Growth Respec Shrine (`150` Gold, re-applies `Level - 1` growth slots cleanly under any unlocked Mentor).
@@ -475,10 +516,10 @@ All stat modifiers are strictly bounded, 100% visible with live 10-level preview
 ### 9.3 Haven Battle-Tick Rules & EXP Curves
 - **Haven Tick Grant:** `+1` tick on every combat victory (including Instant Field-Clear) and every first-time Field-Verb Secret / Shrine discovery.
 - **Construction Queue:** Each active upgrade decrements `TicksRemaining = Math.Max(0, TicksRemaining - 1)` per tick. Assigning the matching specialty resident (`resident_bram -> plot_forge`, `resident_tilli -> plot_fieldcraft`, `resident_corvo -> plot_arena`, `resident_sable -> plot_respec_shrine`) reduces Tier-2 build requirement by `-1` tick (min `1`) and activates specialty stock/perks. Free resident reassignment at any time (`0` cost, zero permadeath, zero lockouts).
-- **Universal 6-Way EXP & Party XP Efficiency Bank:**
-  - All 6 heroes receive `100%` of `Encounter.BaseExp`.
+- **Universal Recruited-Party EXP (Zero Bench Rot) & Party XP Efficiency Bank:**
+  - All currently recruited heroes (`1..6`) receive `100%` of `Encounter.BaseExp` (new recruits join at `PartyLeaderLevel` with zero bench rot; unrecruited heroes receive zero EXP/Bond leakage; victory logs report dynamic recruited count `all {N} heroes`).
   - Level threshold: `ExpToNext(L) = 100 * L + 25 * L * L`.
-  - **Efficiency Bonus:** Victory in `<= Encounter.ParRounds` (`2` normal / `8` boss) with `0` active KOs and `>= 1` Combo Chain adds `(int)Math.Ceiling(BaseExp * 0.25)` to `GameState.PartyXpBank`.
+  - **Efficiency Bonus:** Victory in `<= Encounter.ParRounds` (`2` standard roaming packs / `3` scripted Stage-0 `pack_valley_scout` / `8` boss) with `0` active KOs and `>= 1` Combo Chain adds `(int)Math.Ceiling(BaseExp * 0.25)` to `GameState.PartyXpBank` *(naturally activates at Stage 1+ once `PartySize >= 2` and `feature_elemental_combos` unlocks)*.
 
 ---
 
@@ -520,7 +561,7 @@ All 8 data files reside under `/home/antigravity/markelphoenix/dracokith/data/` 
   ]
 }
 ```
-*(Note: All `base_stats_lv1` and `growth_per_level` fields are exact `int` values satisfying `base_stats_lv1 + 9 * growth_per_level == slice_lv10_stats`. `romanceable: true` on `hero_lyra`, `hero_brenna`, `hero_juno`, `hero_nyssa`; `bro_bond: true` on `hero_torin`.)*
+*(Note: All `base_stats_lv1` and `growth_per_level` fields are exact `int` values satisfying `base_stats_lv1 + 9 * growth_per_level == slice_lv10_stats`. `romanceable: true` on `hero_lyra`, `hero_brenna`, `hero_juno`, `hero_nyssa`; `bro_bond: true` on `hero_torin`. `starting_row` and `starting_slot` configure `VerticalSliceSandbox` [`CreateVerticalSliceDefault`: Front `0=Kael, 1=Brenna, 2=Lyra` / Back `3=Torin, 4=Juno, 5=Nyssa`], whereas default `StoryCampaign` [`CreateStoryCampaignStart`] populates slots dynamically in recruitment order via `AssignHeroToFirstOpenSlot` [Front `0=Kael, 1=Torin, 2=Lyra` / Back `3=Brenna, 4=Juno, 5=Nyssa`] with unoccupied slots set to `PartyState.EmptySlot = -1`.)*
 
 ### 10.2 `data/skills.json`
 ```json
@@ -692,6 +733,7 @@ All 8 data files reside under `/home/antigravity/markelphoenix/dracokith/data/` 
 }
 ```
 - Allowed `boss_archetype` enum (`null` on regular non-boss enemies): `elemental_reactive_swarm`, `flat_barrier_guardian`, `status_vulnerable_duelist`, `practice_golem`.
+- **Additive Stage-0 Solo Intro Pack (`pack_valley_scout`):** `encounter_packs` includes `pack_valley_scout` (`name: "Alderbrook Ridge Scout"`, `zone_id: "zone_pastoral_valley"`, `pack_level: 8`, `par_rounds: 3`, `is_boss_encounter: false`, `is_roaming: false`, `base_exp: 130`, `enemy_ids: ["enemy_thorn_boar"]`) so Stage 0 Solo Kael plays a scripted, crisp 2–3 round Battle 1 (3 rounds baseline with `Ember Cut` at neutral RNG against `310 HP`) without triggering Instant Field-Clear (`10 - 8 = 2 < 8`).
 
 ### 10.5 `data/mentors.json`
 ```json
@@ -795,7 +837,7 @@ All 8 data files reside under `/home/antigravity/markelphoenix/dracokith/data/` 
       "max_tier": 2,
       "base_upgrade_ticks": 3,
       "specialty_resident_id": "resident_bram",
-      "tier1_stock_ids": ["wpn_iron_saber", "consumable_herb_salve", "consumable_ether_tonic"],
+      "tier1_stock_ids": ["wpn_iron_saber", "arm_frontier_brigandine", "consumable_herb_salve", "consumable_ether_tonic"],
       "tier2_stock_ids": ["acc_combo_band", "acc_strain_stabilizer", "acc_featherweight_harness"]
     }
   ],
@@ -803,7 +845,7 @@ All 8 data files reside under `/home/antigravity/markelphoenix/dracokith/data/` 
     {
       "id": "resident_bram",
       "name": "Bram the Ember-Smith",
-      "clan": "stone_clan",
+      "clan": "ironhorn_clan",
       "specialty_plot_id": "plot_forge",
       "default_plot_id": "plot_forge",
       "perk_description": "-1 Forge build tick; 15% discount on Forge accessories."
@@ -820,6 +862,7 @@ All 8 data files reside under `/home/antigravity/markelphoenix/dracokith/data/` 
   ]
 }
 ```
+*(Note: `data/haven.json` also defines `practice_golem_config` with `enemy_id: "enemy_practice_golem"`, `encounter_pack_id: "pack_haven_golem"`, and `modes: ["neutral", "flat_barrier_100", "disrupt_test"]`; top-level enum `PracticeGolemMode` [`Dracokith.Core.Combat.PracticeGolemMode` in `EnemyAi.cs`] additionally supports `PassiveDummy` and `CounterTester`, and Combat HUD exposes the 4 drill modes `neutral`, `counter_tester`, `flat_barrier_100`, `disrupt_test` + `Retreat` strictly inside the Golem `Tactics` drawer — see `04` §3.4.)*
 
 ### 10.8 `data/world_slice.json`
 ```json
@@ -916,7 +959,40 @@ All 8 data files reside under `/home/antigravity/markelphoenix/dracokith/data/` 
       "title": "Archon Solvayne's Log 01: The Mercy of Glass",
       "reward_item_id": "acc_solvayne_prism"
     }
+  ],
+  "story_beats": [
+    {
+      "id": "beat_01_recruit_torin",
+      "stage_index": 1,
+      "title": "Ridge Blades & Wind-Cut Rhythm",
+      "zone_id": "zone_pastoral_valley",
+      "trigger_type": "on_pack_defeated",
+      "trigger_target_id": "pack_valley_scout",
+      "alternate_trigger_type": "on_interact_landmark",
+      "alternate_trigger_target_id": "npc_recruit_torin",
+      "prerequisite_beat_ids": ["beat_00_valley_arrival"],
+      "recruit_hero_id": "hero_torin",
+      "unlocks_feature_flags": ["feature_elemental_combos", "feature_scan_codex"],
+      "unlocks_zone_ids": [],
+      "unlocks_aspect_ids": [],
+      "unlocks_mentor_ids": [],
+      "next_objective_text": "Look for Lyra near the broken stone overlook and Alderbrook Sanctuary Hearth.",
+      "mechanic_spotlight_title": "Combos, EX Turns & Free Scan",
+      "mechanic_spotlight_body": "Lead with Torin's Gale Fang (Init 52) into Kael's Azure Crescent (Init 26) for Zephyr Edge, and press [I] anytime for a free Scan!",
+      "dialogue_lines": [
+        { "speaker": "hero_torin", "text": "Hah! Clean cut, Kael! Told Mina back in Amberhearth I'd keep you out of trouble.", "expression": "happy" }
+      ]
+    }
   ]
 }
 ```
+- **Allowed `story_beats[].trigger_type` / optional `alternate_trigger_type` values (7):** `manual`, `on_zone_enter`, `on_pack_defeated`, `on_obstacle_cleared`, `on_interact_landmark`, `on_camp_rest`, `on_shrine_looted` (paired with `trigger_target_id` and optional `alternate_trigger_target_id` on `StoryBeatDefinition` in `WorldSliceSchemas.cs`).
+- **Allowed `dialogue_lines[].expression` values:** `"neutral"` *(default when omitted)*, `"happy"`, `"determined"`, `"surprised"`, `"damaged"`.
+- **v1-Save-Compatible `GameState.progression` (`ProgressionState`):** Serialized on `GameState` (`src/Dracokith.Core/Models/MetaStates.cs`) with `start_mode` (`StartMode`, serialized via `JsonNamingPolicy.SnakeCaseLower` as `"story_campaign"` / `"vertical_slice_sandbox"`), `current_story_stage` (`CurrentStoryStage`), `completed_story_beat_ids` (`CompletedStoryBeatIds`), `unlocked_feature_flags` (`UnlockedFeatureFlags`), `unlocked_zone_ids` (`UnlockedZoneIds`), `active_objective_beat_id` (`ActiveObjectiveBeatId`), and `current_objective_text` (`CurrentObjectiveText`). When deserializing legacy v1 saves that omit `"progression"`, `ProgressionState` defaults cleanly to `GameStartMode.VerticalSliceSandbox` so existing saves and all 38 baseline tests remain 100% compatible.
+
+---
+
+## 11. Combat HUD Ergonomics & Progressive Onboarding Reference
+
+All Combat HUD spatial budgets (`>= 72%` unobstructed stage in `CommandRoot`, `>= 88%` in `Executing`, `<= 5` primary root actions, `<= 10` total interactive root controls, `0px` permanent sidebars), the 6-State Progressive Disclosure FSM (`CombatUiState`), deterministic semantic `Control.Name`s, read-only HUD telemetry hooks, zero-collision Input Ergonomics Matrix, Stage `0..5` UI visibility rules, and `--e2e-probe=<scenario>` headless CLI contracts are specified canonically in **[`04-combat-ui-and-onboarding-spec.md`](./04-combat-ui-and-onboarding-spec.md)**.
 

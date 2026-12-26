@@ -231,7 +231,7 @@ public static class FormationRules
         ArgumentNullException.ThrowIfNull(heroes);
 
         List<CombatantState> livingFront = heroes
-            .Where(h => h.IsPlayer && h.IsFrontRow && h.CurrentHp > 0 && !h.IsMerged)
+            .Where(h => h is not null && h.IsPlayer && h.IsFrontRow && h.CurrentHp > 0 && !h.IsMerged)
             .OrderBy(h => h.SlotIndex)
             .ToList();
 
@@ -382,8 +382,9 @@ public static class FormationRules
     }
 
     /// <summary>
-    /// Validates a free Phase-0 slot swap between any two slots [0..5].
-    /// Disallows swapping a <c>Merged</c> Bond-Hybrid partner while transformed (§2.2).
+    /// Validates a free Phase-0 slot swap between any two slots [0..5], supporting variable party sizes (1..6)
+    /// and hero-to-empty swaps while forbidding empty-to-empty swaps, swapping a <c>Merged</c> Bond-Hybrid partner,
+    /// touching Back-Row slots before <c>feature_reserve_lanes</c> unlocks, or leaving 0 living unmerged Front heroes (§2.2).
     /// </summary>
     public static bool CanSwapSlots(CombatState state, int slotA, int slotB)
     {
@@ -399,24 +400,50 @@ public static class FormationRules
             return false;
         }
 
+        if ((slotA >= 3 || slotB >= 3) && !state.IsReserveLanesAllowed)
+        {
+            return false;
+        }
+
         CombatantState? heroA = GetHeroAtSlot(state, slotA);
         CombatantState? heroB = GetHeroAtSlot(state, slotB);
-        if (heroA is null || heroB is null)
+        if (heroA is null && heroB is null)
         {
             return false;
         }
 
-        if (heroA.IsMerged || heroB.IsMerged)
+        if (heroA?.IsMerged == true || heroB?.IsMerged == true)
         {
             return false;
         }
 
-        return true;
+        if ((heroA?.IsDragon == true && slotB >= 3) || (heroB?.IsDragon == true && slotA >= 3))
+        {
+            return false;
+        }
+
+        int livingUnmergedFrontAfter = 0;
+        for (int s = 0; s < 3; s++)
+        {
+            CombatantState? occupantAfter = s == slotA
+                ? heroB
+                : s == slotB
+                    ? heroA
+                    : GetHeroAtSlot(state, s);
+
+            if (occupantAfter is not null && occupantAfter.IsAlive && !occupantAfter.IsMerged)
+            {
+                livingUnmergedFrontAfter++;
+            }
+        }
+
+        return livingUnmergedFrontAfter >= 1;
     }
 
     /// <summary>
     /// Executes a zero-cost Phase-0 slot swap between <paramref name="slotA"/> and <paramref name="slotB"/>,
-    /// keeping <c>FrontIndices</c>, <c>BackIndices</c>, and each hero's <c>SlotIndex</c> synchronized (§2.2).
+    /// supporting hero-to-empty moves and keeping <c>FrontIndices</c>, <c>BackIndices</c>, each hero's
+    /// <c>SlotIndex</c>, queued orders, stale Bond-Transform orders, and reserved Strain synchronized (§2.2).
     /// </summary>
     public static bool TrySwapSlots(CombatState state, int slotA, int slotB)
     {
@@ -425,18 +452,28 @@ public static class FormationRules
             return false;
         }
 
-        int heroIdxA = GetHeroListIndexAtSlot(state, slotA);
-        int heroIdxB = GetHeroListIndexAtSlot(state, slotB);
-        if (heroIdxA < 0 || heroIdxB < 0)
+        EnsureCombatSlotArraysLength3(state);
+
+        int heroCount = state.Heroes?.Count ?? 0;
+        int rawIdxA = GetHeroListIndexAtSlot(state, slotA);
+        int rawIdxB = GetHeroListIndexAtSlot(state, slotB);
+        bool hasA = state.Heroes is not null && rawIdxA >= 0 && rawIdxA < heroCount && state.Heroes[rawIdxA] is not null;
+        bool hasB = state.Heroes is not null && rawIdxB >= 0 && rawIdxB < heroCount && state.Heroes[rawIdxB] is not null;
+        int normIdxA = hasA ? rawIdxA : PartyState.EmptySlot;
+        int normIdxB = hasB ? rawIdxB : PartyState.EmptySlot;
+
+        SetHeroListIndexAtSlot(state, slotA, normIdxB);
+        SetHeroListIndexAtSlot(state, slotB, normIdxA);
+
+        if (hasA)
         {
-            return false;
+            state.Heroes![normIdxA].SlotIndex = slotB;
         }
 
-        SetHeroListIndexAtSlot(state, slotA, heroIdxB);
-        SetHeroListIndexAtSlot(state, slotB, heroIdxA);
-
-        state.Heroes[heroIdxA].SlotIndex = slotB;
-        state.Heroes[heroIdxB].SlotIndex = slotA;
+        if (hasB)
+        {
+            state.Heroes![normIdxB].SlotIndex = slotA;
+        }
 
         // Clear any queued order referencing swapped Front/Back positions so Phase 0 stays consistent.
         if (slotA <= 2)
@@ -447,6 +484,31 @@ public static class FormationRules
         if (slotB <= 2)
         {
             ClearQueuedFrontOrder(state, slotB);
+        }
+
+        // Clear any stale queued Bond-Hybrid Transform if its partner moved from Front Row to Back Row.
+        string? movedToBackHeroId = null;
+        if (slotA <= 2 && slotB >= 3 && hasA)
+        {
+            movedToBackHeroId = state.Heroes![normIdxA].DefinitionId;
+        }
+        else if (slotB <= 2 && slotA >= 3 && hasB)
+        {
+            movedToBackHeroId = state.Heroes![normIdxB].DefinitionId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(movedToBackHeroId) && state.QueuedFrontOrders is not null)
+        {
+            int frontOrderSlots = Math.Min(PartyState.SlotsPerRow, state.QueuedFrontOrders.Length);
+            for (int s = 0; s < frontOrderSlots; s++)
+            {
+                CombatOrder? queued = state.QueuedFrontOrders[s];
+                if (queued is { ActionType: CombatActionType.Transform } &&
+                    string.Equals(queued.BondPartnerHeroId, movedToBackHeroId, StringComparison.Ordinal))
+                {
+                    ClearQueuedFrontOrder(state, s);
+                }
+            }
         }
 
         if ((slotA >= 3 || slotB >= 3) && state.QueuedReserveVent is not null)
@@ -467,6 +529,11 @@ public static class FormationRules
     public static bool ShouldTriggerEmergencyVault(CombatState state)
     {
         ArgumentNullException.ThrowIfNull(state);
+
+        if (state.Outcome != CombatOutcome.Ongoing || state.Heroes is null || state.Heroes.Count == 0)
+        {
+            return false;
+        }
 
         bool anyFrontAlive = false;
         for (int s = 0; s < 3; s++)
@@ -498,26 +565,41 @@ public static class FormationRules
 
     /// <summary>
     /// Executes Emergency Back-Row Vault on Front-Row Collapse (§2.2):
-    /// swaps (3&lt;-&gt;0, 4&lt;-&gt;1, 5&lt;-&gt;2) and applies <c>status_rattled</c> (1 round) to every living vaulted hero.
-    /// Returns the list of living heroes vaulted into the Front Row.
+    /// swaps (3&lt;-&gt;0, 4&lt;-&gt;1, 5&lt;-&gt;2) across length-3 arrays (safely handling vacant <c>-1</c> slots)
+    /// and applies <c>status_rattled</c> (1 round) to every living unmerged vaulted hero.
+    /// Returns an empty list if <see cref="ShouldTriggerEmergencyVault"/> is false.
     /// </summary>
     public static IReadOnlyList<CombatantState> ExecuteEmergencyVault(CombatState state)
     {
         ArgumentNullException.ThrowIfNull(state);
 
+        EnsureCombatSlotArraysLength3(state);
+        if (!ShouldTriggerEmergencyVault(state) || state.Heroes is null)
+        {
+            return [];
+        }
+
+        int heroCount = state.Heroes.Count;
         for (int i = 0; i < 3; i++)
         {
-            int frontHeroIdx = state.FrontIndices[i];
-            int backHeroIdx = state.BackIndices[i];
+            int rawFrontIdx = state.FrontIndices[i];
+            int rawBackIdx = state.BackIndices[i];
+            int frontHeroIdx = rawFrontIdx >= 0 && rawFrontIdx < heroCount && state.Heroes[rawFrontIdx] is not null
+                ? rawFrontIdx
+                : PartyState.EmptySlot;
+            int backHeroIdx = rawBackIdx >= 0 && rawBackIdx < heroCount && state.Heroes[rawBackIdx] is not null
+                ? rawBackIdx
+                : PartyState.EmptySlot;
+
             state.FrontIndices[i] = backHeroIdx;
             state.BackIndices[i] = frontHeroIdx;
 
-            if (backHeroIdx >= 0 && backHeroIdx < state.Heroes.Count)
+            if (backHeroIdx >= 0)
             {
                 state.Heroes[backHeroIdx].SlotIndex = i;
             }
 
-            if (frontHeroIdx >= 0 && frontHeroIdx < state.Heroes.Count)
+            if (frontHeroIdx >= 0)
             {
                 state.Heroes[frontHeroIdx].SlotIndex = i + 3;
             }
@@ -529,7 +611,7 @@ public static class FormationRules
         for (int s = 0; s < 3; s++)
         {
             CombatantState? hero = GetHeroAtSlot(state, s);
-            if (hero is not null && hero.IsAlive)
+            if (hero is not null && hero.IsAlive && !hero.IsMerged)
             {
                 StatusEngine.ApplyStatus(hero, StatusId.StatusRattled, duration: 1, sourceActorId: "emergency_vault");
                 vaultedLiving.Add(hero);
@@ -541,8 +623,10 @@ public static class FormationRules
 
     public static CombatantState? GetHeroAtSlot(CombatState state, int slotIndex)
     {
+        ArgumentNullException.ThrowIfNull(state);
+
         int listIndex = GetHeroListIndexAtSlot(state, slotIndex);
-        if (listIndex < 0 || listIndex >= state.Heroes.Count)
+        if (state.Heroes is null || listIndex < 0 || listIndex >= state.Heroes.Count)
         {
             return null;
         }
@@ -552,33 +636,77 @@ public static class FormationRules
 
     public static int GetHeroListIndexAtSlot(CombatState state, int slotIndex)
     {
-        if (slotIndex is >= 0 and <= 2 && slotIndex < state.FrontIndices.Length)
+        ArgumentNullException.ThrowIfNull(state);
+
+        if (slotIndex is >= 0 and <= 2 && state.FrontIndices is not null && slotIndex < state.FrontIndices.Length)
         {
             return state.FrontIndices[slotIndex];
         }
 
-        if (slotIndex is >= 3 and <= 5 && (slotIndex - 3) < state.BackIndices.Length)
+        if (slotIndex is >= 3 and <= 5 && state.BackIndices is not null && (slotIndex - 3) < state.BackIndices.Length)
         {
             return state.BackIndices[slotIndex - 3];
         }
 
-        return -1;
+        return PartyState.EmptySlot;
     }
 
     private static void SetHeroListIndexAtSlot(CombatState state, int slotIndex, int heroListIndex)
     {
-        if (slotIndex is >= 0 and <= 2)
+        if (slotIndex is >= 0 and <= 2 && state.FrontIndices is not null && slotIndex < state.FrontIndices.Length)
         {
             state.FrontIndices[slotIndex] = heroListIndex;
         }
-        else if (slotIndex is >= 3 and <= 5)
+        else if (slotIndex is >= 3 and <= 5 && state.BackIndices is not null && (slotIndex - 3) < state.BackIndices.Length)
         {
             state.BackIndices[slotIndex - 3] = heroListIndex;
         }
     }
 
+    private static void EnsureCombatSlotArraysLength3(CombatState state)
+    {
+        int heroCount = state.Heroes?.Count ?? 0;
+
+        if (state.FrontIndices is null || state.FrontIndices.Length != PartyState.SlotsPerRow)
+        {
+            int[] normalized = [PartyState.EmptySlot, PartyState.EmptySlot, PartyState.EmptySlot];
+            if (state.FrontIndices is not null)
+            {
+                int copyLen = Math.Min(PartyState.SlotsPerRow, state.FrontIndices.Length);
+                for (int s = 0; s < copyLen; s++)
+                {
+                    int idx = state.FrontIndices[s];
+                    normalized[s] = idx >= 0 && idx < heroCount ? idx : PartyState.EmptySlot;
+                }
+            }
+
+            state.FrontIndices = normalized;
+        }
+
+        if (state.BackIndices is null || state.BackIndices.Length != PartyState.SlotsPerRow)
+        {
+            int[] normalized = [PartyState.EmptySlot, PartyState.EmptySlot, PartyState.EmptySlot];
+            if (state.BackIndices is not null)
+            {
+                int copyLen = Math.Min(PartyState.SlotsPerRow, state.BackIndices.Length);
+                for (int b = 0; b < copyLen; b++)
+                {
+                    int idx = state.BackIndices[b];
+                    normalized[b] = idx >= 0 && idx < heroCount ? idx : PartyState.EmptySlot;
+                }
+            }
+
+            state.BackIndices = normalized;
+        }
+    }
+
     private static void ClearQueuedFrontOrder(CombatState state, int frontSlot)
     {
+        if (state.QueuedFrontOrders is null || frontSlot < 0 || frontSlot >= state.QueuedFrontOrders.Length)
+        {
+            return;
+        }
+
         CombatOrder? existing = state.QueuedFrontOrders[frontSlot];
         if (existing is not null)
         {

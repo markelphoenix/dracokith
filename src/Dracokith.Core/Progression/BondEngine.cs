@@ -126,6 +126,11 @@ public static class BondEngine
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(db);
 
+        if (!game.Party.HasHero(heroId))
+        {
+            return new BondAwardResult(false, heroId, xpAmount, 0, 0, 1, 1, false, [], $"Hero '{heroId}' is not currently recruited in the party.");
+        }
+
         if (xpAmount <= 0)
         {
             int score = game.Bonds.GetAffinityScore(heroId);
@@ -173,7 +178,8 @@ public static class BondEngine
         for (int i = 0; i < meal.FavoriteHeroIds.Count; i++)
         {
             string heroId = meal.FavoriteHeroIds[i];
-            if (db.Heroes.TryGetValue(heroId, out HeroDefinition? heroDef) &&
+            if (game.Party.HasHero(heroId) &&
+                db.Heroes.TryGetValue(heroId, out HeroDefinition? heroDef) &&
                 (heroDef.Romanceable || heroDef.BroBond))
             {
                 results.Add(AddAffinity(game, db, heroId, FavoriteMealBondXp));
@@ -199,6 +205,11 @@ public static class BondEngine
         if (string.IsNullOrWhiteSpace(heroId) || !db.Heroes.TryGetValue(heroId, out HeroDefinition? heroDef))
         {
             return new BondAwardResult(false, heroId, xpAmount, 0, 0, 1, 1, false, [], $"Hero '{heroId}' does not exist.");
+        }
+
+        if (!game.Party.HasHero(heroId))
+        {
+            return new BondAwardResult(false, heroId, xpAmount, 0, 0, 1, 1, false, [], $"Hero '{heroId}' is not currently recruited in the party.");
         }
 
         if (!heroDef.Romanceable && !heroDef.BroBond)
@@ -259,6 +270,11 @@ public static class BondEngine
             return new VignetteResult(false, false, vignetteId, vignette.HeroId, vignette.Title, vignette.BondType, vignette.Lines, null, $"Hero '{vignette.HeroId}' does not exist.");
         }
 
+        if (!game.Party.HasHero(vignette.HeroId))
+        {
+            return new VignetteResult(false, false, vignetteId, vignette.HeroId, vignette.Title, vignette.BondType, [], null, $"Hero '{vignette.HeroId}' has not joined the party yet.");
+        }
+
         if (game.Bonds.SeenVignetteIds.Contains(vignetteId))
         {
             return new VignetteResult(true, true, vignette.Id, vignette.HeroId, vignette.Title, vignette.BondType, vignette.Lines, null);
@@ -305,14 +321,16 @@ public static class BondEngine
         ArgumentNullException.ThrowIfNull(db);
 
         return db.BondVignettes.Values
-            .Where(v => (string.IsNullOrWhiteSpace(hubId) || string.Equals(v.HubId, hubId, StringComparison.Ordinal)) &&
+            .Where(v => game.Party.HasHero(v.HeroId) &&
+                        (string.IsNullOrWhiteSpace(hubId) || string.Equals(v.HubId, hubId, StringComparison.Ordinal)) &&
                         (includeSeen || !game.Bonds.SeenVignetteIds.Contains(v.Id)))
             .OrderBy(v => v.Id, StringComparer.Ordinal)
             .ToList();
     }
 
     /// <summary>
-    /// Returns reactive Campfire Banter scenes whose trigger conditions are currently satisfied.
+    /// Returns reactive Campfire Banter scenes whose trigger conditions are currently satisfied
+    /// and whose participating heroes are all currently recruited.
     /// </summary>
     public static IReadOnlyList<CampfireBanterDefinition> GetAvailableCampfireBanter(
         GameState game,
@@ -330,7 +348,8 @@ public static class BondEngine
                 continue;
             }
 
-            if (IsBanterConditionMet(game, db, banter.TriggerCondition))
+            if (AreAllParticipantsRecruited(game, banter) &&
+                IsBanterConditionMet(game, db, banter.TriggerCondition))
             {
                 available.Add(banter);
             }
@@ -356,6 +375,11 @@ public static class BondEngine
             return new CampfireBanterResult(false, false, banterId, null, [], [], $"Campfire banter '{banterId}' does not exist.");
         }
 
+        if (!AreAllParticipantsRecruited(game, banter))
+        {
+            return new CampfireBanterResult(false, false, banter.Id, banter.Title, [], [], $"Not all participants for campfire banter '{banter.Id}' are currently recruited.");
+        }
+
         if (!IsBanterConditionMet(game, db, banter.TriggerCondition))
         {
             return new CampfireBanterResult(false, false, banter.Id, banter.Title, [], [], $"Trigger condition '{banter.TriggerCondition}' is not currently met.");
@@ -372,7 +396,8 @@ public static class BondEngine
         for (int i = 0; i < banter.ParticipantHeroIds.Count; i++)
         {
             string heroId = banter.ParticipantHeroIds[i];
-            if (db.Heroes.TryGetValue(heroId, out HeroDefinition? heroDef) &&
+            if (game.Party.HasHero(heroId) &&
+                db.Heroes.TryGetValue(heroId, out HeroDefinition? heroDef) &&
                 (heroDef.Romanceable || heroDef.BroBond))
             {
                 awards.Add(AddAffinity(game, db, heroId, BanterBondXp));
@@ -421,7 +446,9 @@ public static class BondEngine
         int count = 0;
         foreach (HeroDefinition hero in db.Heroes.Values)
         {
-            if (hero.Romanceable && game.Bonds.GetBondRank(hero.Id) >= minRank)
+            if (hero.Romanceable &&
+                game.Party.HasHero(hero.Id) &&
+                game.Bonds.GetBondRank(hero.Id) >= minRank)
             {
                 count++;
             }
@@ -544,5 +571,18 @@ public static class BondEngine
             _ => game.WorldSlice.EndingFlags.Contains(triggerCondition) ||
                  game.WorldSlice.VisitedZoneIds.Contains(triggerCondition)
         };
+    }
+
+    private static bool AreAllParticipantsRecruited(GameState game, CampfireBanterDefinition banter)
+    {
+        for (int i = 0; i < banter.ParticipantHeroIds.Count; i++)
+        {
+            if (!game.Party.HasHero(banter.ParticipantHeroIds[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

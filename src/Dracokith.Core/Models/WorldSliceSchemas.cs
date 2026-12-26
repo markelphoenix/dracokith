@@ -42,6 +42,9 @@ public sealed record WorldSliceFile
 
     [JsonPropertyName("npcs")]
     public IReadOnlyList<NpcDefinition> Npcs { get; init; } = [];
+
+    [JsonPropertyName("story_beats")]
+    public IReadOnlyList<StoryBeatDefinition> StoryBeats { get; init; } = [];
 }
 
 /// <summary>
@@ -345,4 +348,64 @@ public sealed record NpcDefinition
 
     [JsonPropertyName("hub_id")]
     public string? HubId { get; init; }
+}
+
+/// <summary>
+/// Data-driven organic recruitment &amp; mechanic onboarding beat in <c>data/world_slice.json</c>.
+/// </summary>
+public sealed record StoryBeatDefinition
+{
+    [JsonPropertyName("id")]
+    public string Id { get; init; } = string.Empty;
+
+    [JsonPropertyName("stage_index")]
+    public int StageIndex { get; init; }
+
+    [JsonPropertyName("title")]
+    public string Title { get; init; } = string.Empty;
+
+    [JsonPropertyName("zone_id")]
+    public string ZoneId { get; init; } = string.Empty;
+
+    [JsonPropertyName("trigger_type")]
+    public StoryBeatTriggerType TriggerType { get; init; } = StoryBeatTriggerType.Manual;
+
+    [JsonPropertyName("trigger_target_id")]
+    public string? TriggerTargetId { get; init; }
+
+    [JsonPropertyName("alternate_trigger_type")]
+    public StoryBeatTriggerType? AlternateTriggerType { get; init; }
+
+    [JsonPropertyName("alternate_trigger_target_id")]
+    public string? AlternateTriggerTargetId { get; init; }
+
+    [JsonPropertyName("prerequisite_beat_ids")]
+    public IReadOnlyList<string> PrerequisiteBeatIds { get; init; } = [];
+
+    [JsonPropertyName("recruit_hero_id")]
+    public string? RecruitHeroId { get; init; }
+
+    [JsonPropertyName("unlocks_feature_flags")]
+    public IReadOnlyList<string> UnlocksFeatureFlags { get; init; } = [];
+
+    [JsonPropertyName("unlocks_zone_ids")]
+    public IReadOnlyList<string> UnlocksZoneIds { get; init; } = [];
+
+    [JsonPropertyName("unlocks_aspect_ids")]
+    public IReadOnlyList<string> UnlocksAspectIds { get; init; } = [];
+
+    [JsonPropertyName("unlocks_mentor_ids")]
+    public IReadOnlyList<string> UnlocksMentorIds { get; init; } = [];
+
+    [JsonPropertyName("next_objective_text")]
+    public string NextObjectiveText { get; init; } = string.Empty;
+
+    [JsonPropertyName("mechanic_spotlight_title")]
+    public string? MechanicSpotlightTitle { get; init; }
+
+    [JsonPropertyName("mechanic_spotlight_body")]
+    public string? MechanicSpotlightBody { get; init; }
+
+    [JsonPropertyName("dialogue_lines")]
+    public IReadOnlyList<DialogueLine> DialogueLines { get; init; } = [];
 }

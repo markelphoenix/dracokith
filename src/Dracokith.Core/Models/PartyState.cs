@@ -70,14 +70,17 @@ public sealed class HeroRuntimeState
 /// </summary>
 public sealed class PartyState
 {
+    public const int EmptySlot = -1;
+    public const int SlotsPerRow = 3;
+
     [JsonPropertyName("heroes")]
     public List<HeroRuntimeState> Heroes { get; set; } = [];
 
     [JsonPropertyName("front_indices")]
-    public int[] FrontIndices { get; set; } = [0, 1, 2];
+    public int[] FrontIndices { get; set; } = [EmptySlot, EmptySlot, EmptySlot];
 
     [JsonPropertyName("back_indices")]
-    public int[] BackIndices { get; set; } = [3, 4, 5];
+    public int[] BackIndices { get; set; } = [EmptySlot, EmptySlot, EmptySlot];
 
     [JsonPropertyName("active_formation")]
     public FormationType ActiveFormation { get; set; } = FormationType.Standard;
@@ -138,6 +141,202 @@ public sealed class PartyState
         }
 
         return null;
+    }
+
+    public bool HasHero(string heroId) =>
+        !string.IsNullOrWhiteSpace(heroId) && GetHero(heroId) is not null;
+
+    public int GetHeroSlotIndex(string heroId)
+    {
+        if (string.IsNullOrWhiteSpace(heroId))
+        {
+            return EmptySlot;
+        }
+
+        int listIndex = -1;
+        for (int i = 0; i < Heroes.Count; i++)
+        {
+            if (string.Equals(Heroes[i].HeroId, heroId, StringComparison.Ordinal))
+            {
+                listIndex = i;
+                break;
+            }
+        }
+
+        if (listIndex < 0)
+        {
+            return EmptySlot;
+        }
+
+        int frontLimit = FrontIndices is null ? 0 : Math.Min(SlotsPerRow, FrontIndices.Length);
+        for (int s = 0; s < frontLimit; s++)
+        {
+            if (FrontIndices![s] == listIndex)
+            {
+                return s;
+            }
+        }
+
+        int backLimit = BackIndices is null ? 0 : Math.Min(SlotsPerRow, BackIndices.Length);
+        for (int b = 0; b < backLimit; b++)
+        {
+            if (BackIndices![b] == listIndex)
+            {
+                return b + SlotsPerRow;
+            }
+        }
+
+        return EmptySlot;
+    }
+
+    /// <summary>
+    /// Guarantees <see cref="FrontIndices"/> and <see cref="BackIndices"/> are strictly length 3,
+    /// clamps out-of-range or duplicate entries to <see cref="EmptySlot"/> (-1), slots any unslotted
+    /// recruited heroes into the first open Front (0..2) then Back (3..5) slot, and guarantees at least
+    /// one occupied Front slot whenever <see cref="Heroes"/> is non-empty.
+    /// </summary>
+    public void EnsureSlotArraysNormalized()
+    {
+        int[] newFront = [EmptySlot, EmptySlot, EmptySlot];
+        int[] newBack = [EmptySlot, EmptySlot, EmptySlot];
+        var placed = new HashSet<int>();
+
+        if (FrontIndices is not null)
+        {
+            int limit = Math.Min(SlotsPerRow, FrontIndices.Length);
+            for (int s = 0; s < limit; s++)
+            {
+                int idx = FrontIndices[s];
+                if (idx >= 0 && idx < Heroes.Count && placed.Add(idx))
+                {
+                    newFront[s] = idx;
+                }
+            }
+        }
+
+        if (BackIndices is not null)
+        {
+            int limit = Math.Min(SlotsPerRow, BackIndices.Length);
+            for (int b = 0; b < limit; b++)
+            {
+                int idx = BackIndices[b];
+                if (idx >= 0 && idx < Heroes.Count && placed.Add(idx))
+                {
+                    newBack[b] = idx;
+                }
+            }
+        }
+
+        FrontIndices = newFront;
+        BackIndices = newBack;
+
+        for (int i = 0; i < Heroes.Count; i++)
+        {
+            if (!placed.Contains(i))
+            {
+                int assignedSlot = AssignHeroToFirstOpenSlot(i);
+                if (assignedSlot >= 0)
+                {
+                    placed.Add(i);
+                }
+            }
+        }
+
+        if (Heroes.Count > 0 &&
+            FrontIndices[0] == EmptySlot &&
+            FrontIndices[1] == EmptySlot &&
+            FrontIndices[2] == EmptySlot)
+        {
+            for (int b = 0; b < SlotsPerRow; b++)
+            {
+                if (BackIndices[b] != EmptySlot)
+                {
+                    FrontIndices[0] = BackIndices[b];
+                    BackIndices[b] = EmptySlot;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Idempotently assigns <paramref name="partyListIndex"/> to the first vacant slot across
+    /// Front (0..2) then Back (3..5), returning its final slot index or <see cref="EmptySlot"/> (-1).
+    /// </summary>
+    public int AssignHeroToFirstOpenSlot(int partyListIndex)
+    {
+        if (partyListIndex < 0 || partyListIndex >= Heroes.Count)
+        {
+            return EmptySlot;
+        }
+
+        if (FrontIndices is null || FrontIndices.Length != SlotsPerRow)
+        {
+            int[] resizedFront = [EmptySlot, EmptySlot, EmptySlot];
+            if (FrontIndices is not null)
+            {
+                int copyLen = Math.Min(SlotsPerRow, FrontIndices.Length);
+                for (int s = 0; s < copyLen; s++)
+                {
+                    int idx = FrontIndices[s];
+                    resizedFront[s] = idx >= 0 && idx < Heroes.Count ? idx : EmptySlot;
+                }
+            }
+
+            FrontIndices = resizedFront;
+        }
+
+        if (BackIndices is null || BackIndices.Length != SlotsPerRow)
+        {
+            int[] resizedBack = [EmptySlot, EmptySlot, EmptySlot];
+            if (BackIndices is not null)
+            {
+                int copyLen = Math.Min(SlotsPerRow, BackIndices.Length);
+                for (int b = 0; b < copyLen; b++)
+                {
+                    int idx = BackIndices[b];
+                    resizedBack[b] = idx >= 0 && idx < Heroes.Count ? idx : EmptySlot;
+                }
+            }
+
+            BackIndices = resizedBack;
+        }
+
+        for (int s = 0; s < SlotsPerRow; s++)
+        {
+            if (FrontIndices[s] == partyListIndex)
+            {
+                return s;
+            }
+        }
+
+        for (int b = 0; b < SlotsPerRow; b++)
+        {
+            if (BackIndices[b] == partyListIndex)
+            {
+                return b + SlotsPerRow;
+            }
+        }
+
+        for (int s = 0; s < SlotsPerRow; s++)
+        {
+            if (FrontIndices[s] < 0 || FrontIndices[s] >= Heroes.Count)
+            {
+                FrontIndices[s] = partyListIndex;
+                return s;
+            }
+        }
+
+        for (int b = 0; b < SlotsPerRow; b++)
+        {
+            if (BackIndices[b] < 0 || BackIndices[b] >= Heroes.Count)
+            {
+                BackIndices[b] = partyListIndex;
+                return b + SlotsPerRow;
+            }
+        }
+
+        return EmptySlot;
     }
 
     public int GetItemCount(string itemId) =>

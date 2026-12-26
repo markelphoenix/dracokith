@@ -323,6 +323,11 @@ public static class AspectLoomEngine
         ArgumentNullException.ThrowIfNull(combat);
 
         var errors = new List<string>();
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom))
+        {
+            errors.Add("Dragon Aspect Loom is not yet unlocked (requires feature_dragon_loom).");
+        }
+
         int kaelMaxAp = ResolveKaelMaxAp(db, game, combat, out HeroRuntimeState? kaelHero, out CombatantState? kaelCombatant);
 
         if (kaelHero is null || kaelCombatant is null)

@@ -101,6 +101,17 @@ public sealed class BalanceDatabase
         NgPlusVaults = IndexById(worldSliceFile.NgPlusVaults, v => v.Id, "world_slice.json:ng_plus_vaults", duplicateErrors);
         CampfireBanter = IndexById(worldSliceFile.CampfireBanter, b => b.Id, "world_slice.json:campfire_banter", duplicateErrors);
         Npcs = IndexById(worldSliceFile.Npcs, n => n.Id, "world_slice.json:npcs", duplicateErrors);
+        IReadOnlyList<StoryBeatDefinition> storyBeats = worldSliceFile.StoryBeats ?? [];
+        if (worldSliceFile.StoryBeats is null)
+        {
+            duplicateErrors.Add("world_slice.json:story_beats cannot be null.");
+        }
+
+        StoryBeats = IndexById(storyBeats, b => b.Id, "world_slice.json:story_beats", duplicateErrors);
+        OrderedStoryBeats = StoryBeats.Values
+            .OrderBy(b => b.StageIndex)
+            .ThenBy(b => b.Id, StringComparer.Ordinal)
+            .ToList();
 
         DuplicateIdErrors = duplicateErrors;
 
@@ -186,6 +197,8 @@ public sealed class BalanceDatabase
     public IReadOnlyDictionary<string, NgPlusVaultDefinition> NgPlusVaults { get; }
     public IReadOnlyDictionary<string, CampfireBanterDefinition> CampfireBanter { get; }
     public IReadOnlyDictionary<string, NpcDefinition> Npcs { get; }
+    public IReadOnlyDictionary<string, StoryBeatDefinition> StoryBeats { get; }
+    public IReadOnlyList<StoryBeatDefinition> OrderedStoryBeats { get; }
 
     public IReadOnlySet<string> AllItemIds => _allItemIds;
     public IReadOnlySet<string> AllAspectIds => _allAspectIds;
@@ -218,14 +231,25 @@ public sealed class BalanceDatabase
     }
 
     private static IReadOnlyDictionary<string, T> IndexById<T>(
-        IEnumerable<T> items,
+        IEnumerable<T>? items,
         Func<T, string> keySelector,
         string sourceLabel,
         List<string> errors)
     {
         var map = new Dictionary<string, T>(StringComparer.Ordinal);
+        if (items is null)
+        {
+            return map;
+        }
+
         foreach (T item in items)
         {
+            if (item is null)
+            {
+                errors.Add($"{sourceLabel} contains a null entry.");
+                continue;
+            }
+
             string id = keySelector(item);
             if (string.IsNullOrWhiteSpace(id))
             {

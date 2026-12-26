@@ -150,6 +150,7 @@ public sealed class CombatEngine
 
         DifficultyPresetDefinition preset = Database.GetDifficultyPreset(game.DifficultyPreset);
         BondEngine.ResetBattleBondXpCaps(game);
+        game.Party.EnsureSlotArraysNormalized();
 
         var state = new CombatState
         {
@@ -167,18 +168,27 @@ public sealed class CombatEngine
             Outcome = CombatOutcome.Ongoing
         };
 
+        SyncProgressionFlags(game, state);
         StrainEngine.InitializeBattleStrain(game, state, Database.StrainRules.MaxCarryover);
 
         // Map party list indices -> combat slot indices (0..2 Front, 3..5 Back)
         var slotByPartyIdx = new Dictionary<int, int>();
         for (int s = 0; s < state.FrontIndices.Length; s++)
         {
-            slotByPartyIdx[state.FrontIndices[s]] = s;
+            int partyIdx = state.FrontIndices[s];
+            if (partyIdx >= 0 && partyIdx < game.Party.Heroes.Count)
+            {
+                slotByPartyIdx[partyIdx] = s;
+            }
         }
 
         for (int b = 0; b < state.BackIndices.Length; b++)
         {
-            slotByPartyIdx[state.BackIndices[b]] = b + 3;
+            int partyIdx = state.BackIndices[b];
+            if (partyIdx >= 0 && partyIdx < game.Party.Heroes.Count)
+            {
+                slotByPartyIdx[partyIdx] = b + 3;
+            }
         }
 
         for (int i = 0; i < game.Party.Heroes.Count; i++)
@@ -275,12 +285,35 @@ public sealed class CombatEngine
     }
 
     /// <summary>
+    /// Phase-0 Free Action overload synchronizing live progression feature flags from <paramref name="game"/>
+    /// before executing <see cref="FormationRules.TrySwapSlots"/> (§2.2).
+    /// </summary>
+    public bool SwapSlots(GameState game, CombatState state, int slotA, int slotB)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(state);
+
+        SyncProgressionFlags(game, state);
+        return FormationRules.TrySwapSlots(state, slotA, slotB);
+    }
+
+    /// <summary>
     /// Phase-0 Free Action: switches the party's active formation (0 AP, 0 turn cost) (§2.3).
     /// </summary>
     public bool SwitchFormation(GameState game, CombatState state, FormationType formation)
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(state);
+
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.Formations))
+        {
+            return false;
+        }
+
+        if ((state.Heroes.Count <= 1 || game.Party.Heroes.Count <= 1) && formation != FormationType.Standard)
+        {
+            return false;
+        }
 
         if (state.Phase != CombatPhase.CommandInput || state.Outcome != CombatOutcome.Ongoing)
         {
@@ -300,6 +333,15 @@ public sealed class CombatEngine
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(state);
+
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ScanCodex))
+        {
+            return new ScanActionResult
+            {
+                Success = false,
+                Error = "Scan is not yet unlocked (requires feature_scan_codex)."
+            };
+        }
 
         if (enemyIndex < 0 || enemyIndex >= state.Enemies.Count)
         {
@@ -360,6 +402,8 @@ public sealed class CombatEngine
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(order);
 
+        SyncProgressionFlags(game, state);
+
         if (state.Phase != CombatPhase.CommandInput || state.Outcome != CombatOutcome.Ongoing)
         {
             return OrderQueueResult.Fail("Orders can only be queued during Phase 0 (Command Input).", state.ReservedStrain);
@@ -401,9 +445,20 @@ public sealed class CombatEngine
                 break;
 
             case CombatActionType.Scan:
+                if (!game.Progression.HasFeature(CanonicalFeatureFlags.ScanCodex))
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail("Scan is not yet unlocked (requires feature_scan_codex).", state.ReservedStrain);
+                }
+
                 if (order.TargetIndex >= 0 && order.TargetIndex < state.Enemies.Count)
                 {
-                    ExecuteFreeScan(game, state, order.TargetIndex);
+                    ScanActionResult scanRes = ExecuteFreeScan(game, state, order.TargetIndex);
+                    if (!scanRes.Success)
+                    {
+                        RestorePreviousOnFail();
+                        return OrderQueueResult.Fail(scanRes.Error ?? "Scan failed.", state.ReservedStrain);
+                    }
                 }
 
                 RestorePreviousOnFail();
@@ -420,6 +475,12 @@ public sealed class CombatEngine
                 break;
 
             case CombatActionType.Transform:
+                if (!game.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom))
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail("Dragon Aspect Loom Transform is not yet unlocked (requires feature_dragon_loom).", state.ReservedStrain);
+                }
+
                 if (!string.Equals(hero.DefinitionId, HeroStatCalculator.KaelHeroId, StringComparison.Ordinal))
                 {
                     RestorePreviousOnFail();
@@ -454,12 +515,30 @@ public sealed class CombatEngine
 
             case CombatActionType.KithArt:
             {
+                if (!game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance))
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail("Kith Resonance Arts are not yet unlocked (requires feature_kith_resonance).", state.ReservedStrain);
+                }
+
+                if (hero.IsDragon)
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail($"Dragon Form '{hero.DisplayName}' cannot use Kith Arts.", state.ReservedStrain);
+                }
+
                 KithArtValidationResult kithVal = KithResonanceEngine.ValidateKithArtOrder(
                     Database, state, hero.DefinitionId, order.SkillId ?? string.Empty, game);
                 if (!kithVal.IsValid || kithVal.Skill is null)
                 {
                     RestorePreviousOnFail();
                     return OrderQueueResult.Fail(kithVal.Errors, state.ReservedStrain);
+                }
+
+                if (!IsValidKithArtSkill(kithVal.Skill))
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail($"Skill '{kithVal.Skill.Id}' cannot be cast as a Kith Art.", state.ReservedStrain);
                 }
 
                 if (!KithResonanceEngine.ReserveStrain(state, game, kithVal.RequiredStrain))
@@ -474,6 +553,12 @@ public sealed class CombatEngine
 
             case CombatActionType.Skill:
             {
+                if (!game.Progression.HasFeature(CanonicalFeatureFlags.HeroSkills))
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail("Hero Skills are not yet unlocked (requires feature_hero_skills).", state.ReservedStrain);
+                }
+
                 if (string.IsNullOrWhiteSpace(order.SkillId) ||
                     !Database.Skills.TryGetValue(order.SkillId, out SkillDefinition? skill))
                 {
@@ -487,7 +572,48 @@ public sealed class CombatEngine
                     return OrderQueueResult.Fail("Reserve Vents can only be queued by Back-Row heroes via QueueReserveVent.", state.ReservedStrain);
                 }
 
-                if (skill.Category == SkillCategory.KithArt)
+                if (!IsDirectFrontCastableSkillCategory(skill.Category))
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail($"Skill '{skill.Id}' cannot be cast directly from the Front Row.", state.ReservedStrain);
+                }
+
+                if (skill.Category is SkillCategory.Dragon or SkillCategory.Hybrid &&
+                    !game.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom))
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail("Dragon Aspect Loom skills are not yet unlocked (requires feature_dragon_loom).", state.ReservedStrain);
+                }
+
+                if ((skill.Category == SkillCategory.KithArt || skill.StrainCost > 0) &&
+                    !game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance))
+                {
+                    RestorePreviousOnFail();
+                    return OrderQueueResult.Fail("Kith Resonance Arts are not yet unlocked (requires feature_kith_resonance).", state.ReservedStrain);
+                }
+
+                if (skill.Category is SkillCategory.Dragon or SkillCategory.Hybrid)
+                {
+                    if (!hero.IsDragon ||
+                        state.Dragon?.IsActive != true ||
+                        state.Dragon.ActiveDragonSkillIds is null ||
+                        !state.Dragon.ActiveDragonSkillIds.Contains(skill.Id, StringComparer.Ordinal))
+                    {
+                        RestorePreviousOnFail();
+                        return OrderQueueResult.Fail($"Dragon Form cannot use skill '{skill.Id}'.", state.ReservedStrain);
+                    }
+                }
+                else if (hero.IsDragon)
+                {
+                    if (state.Dragon?.IsActive != true ||
+                        state.Dragon.ActiveDragonSkillIds is null ||
+                        !state.Dragon.ActiveDragonSkillIds.Contains(skill.Id, StringComparer.Ordinal))
+                    {
+                        RestorePreviousOnFail();
+                        return OrderQueueResult.Fail($"Dragon Form cannot use skill '{skill.Id}'.", state.ReservedStrain);
+                    }
+                }
+                else if (skill.Category == SkillCategory.KithArt)
                 {
                     KithArtValidationResult kv = KithResonanceEngine.ValidateKithArtOrder(
                         Database, state, hero.DefinitionId, skill.Id, game);
@@ -495,14 +621,6 @@ public sealed class CombatEngine
                     {
                         RestorePreviousOnFail();
                         return OrderQueueResult.Fail(kv.Errors, state.ReservedStrain);
-                    }
-                }
-                else if (hero.IsDragon && state.Dragon.IsActive)
-                {
-                    if (!state.Dragon.ActiveDragonSkillIds.Contains(skill.Id, StringComparer.Ordinal))
-                    {
-                        RestorePreviousOnFail();
-                        return OrderQueueResult.Fail($"Dragon Form cannot use skill '{skill.Id}'.", state.ReservedStrain);
                     }
                 }
                 else
@@ -608,6 +726,18 @@ public sealed class CombatEngine
             return OrderQueueResult.Fail("Reserve Vent can only be queued during Phase 0 (Command Input).", state.ReservedStrain);
         }
 
+        SyncProgressionFlags(game, state);
+
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes))
+        {
+            return OrderQueueResult.Fail("Back-Row Reserve Vents are not yet unlocked (requires feature_reserve_lanes).", state.ReservedStrain);
+        }
+
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance))
+        {
+            return OrderQueueResult.Fail("Reserve Vents require Kith Resonance (requires feature_kith_resonance).", state.ReservedStrain);
+        }
+
         CombatOrder? previous = state.QueuedReserveVent;
         int prevReserved = previous?.ReservedStrainCost ?? 0;
         if (prevReserved > 0)
@@ -687,6 +817,8 @@ public sealed class CombatEngine
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(state);
 
+        SyncProgressionFlags(game, state);
+
         MealBuffSpec meal = HeroStatCalculator.GetActiveMealBuffs(Database, game, state);
         Dictionary<string, string?> plannedEnemySkills = BuildEnemySkillPreviewMap(game, state);
         return ComboResolver.PreviewInitiativeAndChains(state, Database, plannedEnemySkills, meal.AllStatsMult);
@@ -707,6 +839,8 @@ public sealed class CombatEngine
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(state);
+
+        SyncProgressionFlags(game, state);
 
         if (state.Outcome != CombatOutcome.Ongoing)
         {
@@ -902,8 +1036,15 @@ public sealed class CombatEngine
             return;
         }
 
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes) ||
+            !game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance))
+        {
+            KithResonanceEngine.ReleaseReservedStrain(state, ventOrder.ReservedStrainCost);
+            return;
+        }
+
         CombatantState? actor = FormationRules.GetHeroAtSlot(state, ventOrder.ActorSlotIndex);
-        if (actor is null || !actor.IsAlive || !actor.IsBackRow || actor.IsMerged)
+        if (actor is null || !actor.IsAlive || !actor.IsBackRow || actor.IsMerged || actor.IsDragon)
         {
             KithResonanceEngine.ReleaseReservedStrain(state, ventOrder.ReservedStrainCost);
             return;
@@ -1166,6 +1307,17 @@ public sealed class CombatEngine
 
             case CombatActionType.Transform:
             {
+                if (!game.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom))
+                {
+                    if (effectiveOrder.ReservedStrainCost > 0)
+                    {
+                        KithResonanceEngine.ReleaseReservedStrain(state, effectiveOrder.ReservedStrainCost);
+                    }
+
+                    chain.Reset();
+                    return;
+                }
+
                 TransformResult transformRes = AspectLoomEngine.Transform(
                     Database,
                     game,
@@ -1218,14 +1370,7 @@ public sealed class CombatEngine
         DifficultyPresetDefinition preset,
         RoundExecutionTracker tracker)
     {
-        SkillDefinition? baseSkill = null;
-        if (order.ActionType is CombatActionType.Skill or CombatActionType.KithArt &&
-            !string.IsNullOrWhiteSpace(order.SkillId))
-        {
-            Database.Skills.TryGetValue(order.SkillId, out baseSkill);
-        }
-
-        CombatOrder resolvedOrder = order;
+        CombatOrder resolvedOrder = SanitizeCombatOrderForProgression(game, state, actor, order, out SkillDefinition? baseSkill);
 
         // 1) Strain cost payment & §5.1 Edge Case 4 graceful fallback to basic Attack
         if (baseSkill is not null && baseSkill.StrainCost > 0)
@@ -1247,14 +1392,14 @@ public sealed class CombatEngine
                     ActorSlotIndex = actor.SlotIndex,
                     IsPlayer = true,
                     ActionType = CombatActionType.Attack,
-                    TargetIndex = order.TargetIndex,
-                    TargetId = order.TargetId
+                    TargetIndex = resolvedOrder.TargetIndex,
+                    TargetId = resolvedOrder.TargetId
                 };
             }
         }
-        else if (order.ReservedStrainCost > 0)
+        else if (resolvedOrder.ReservedStrainCost > 0)
         {
-            KithResonanceEngine.ReleaseReservedStrain(state, order.ReservedStrainCost);
+            KithResonanceEngine.ReleaseReservedStrain(state, resolvedOrder.ReservedStrainCost);
         }
 
         // 2) AP cost payment (fallback to Attack if AP dropped below cost mid-round)
@@ -1292,7 +1437,9 @@ public sealed class CombatEngine
         {
             BondEngine.RecordCombatSynergy(game, Database, actor.DefinitionId);
 
-            CombatantState? kael = HeroStatCalculator.FindHeroCombatant(state, HeroStatCalculator.KaelHeroId);
+            CombatantState? kael = game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes)
+                ? HeroStatCalculator.FindHeroCombatant(state, HeroStatCalculator.KaelHeroId)
+                : null;
             if (kael is not null && kael.IsBackRow && kael.IsAlive && !kael.ReserveAssistUsedThisRound)
             {
                 kaelAssistActive = true;
@@ -1317,8 +1464,14 @@ public sealed class CombatEngine
         }
 
         // 5) 6-Tier Combo Resolution (§4.2)
-        ComboStepResolution comboRes = ComboResolver.ResolveAndAdvanceChain(
-            chain, actor, resolvedOrder, baseSkill, state.Dragon, Database);
+        ComboStepResolution comboRes = game.Progression.HasFeature(CanonicalFeatureFlags.ElementalCombos)
+            ? ComboResolver.ResolveAndAdvanceChain(chain, actor, resolvedOrder, baseSkill, state.Dragon, Database)
+            : new ComboStepResolution
+            {
+                ResolutionType = ComboResolutionType.None,
+                ComboStepIndex = 0,
+                EffectiveElements = ComboResolver.GetEffectiveSkillElements(baseSkill, actor, state.Dragon)
+            };
 
         if (comboRes.ComboStepIndex >= 1)
         {
@@ -1459,8 +1612,13 @@ public sealed class CombatEngine
         }
 
         // 9) Post-action Strain Gain (Dragon Arts, Hybrid Arts, skill_kael_resonance_spark)
-        // Base skill Strain gain still applies even when closing step was replaced by a Catastrophe/Finisher/Fusion (§4.2).
-        if (baseSkill is not null && baseSkill.StrainGain > 0 && state.Outcome == CombatOutcome.Ongoing)
+        // Base skill Strain gain still applies even when closing step was replaced by a Catastrophe/Finisher/Fusion (§4.2),
+        // gated so Stage 0-1 Resonance Spark never leaks Strain before DragonLoom/KithResonance unlock.
+        if (baseSkill is not null &&
+            baseSkill.StrainGain > 0 &&
+            state.Outcome == CombatOutcome.Ongoing &&
+            (game.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom) ||
+             game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance)))
         {
             StrainGainSource gainSource = (actor.IsDragon && state.Dragon.IsActive)
                 ? StrainGainSource.DragonSkill
@@ -2065,7 +2223,7 @@ public sealed class CombatEngine
         }
 
         // Guard-Observe deterministic Azure Rune learning (§7.1)
-        if (enemySkill.AzureRune)
+        if (enemySkill.AzureRune && game.Progression.HasFeature(CanonicalFeatureFlags.ScanCodex))
         {
             List<string> guardingHeroIds = [];
             for (int s = 0; s < 3; s++)
@@ -2303,6 +2461,10 @@ public sealed class CombatEngine
             if (target.IsDragon && !target.IsAlive)
             {
                 AspectLoomEngine.HandleDragonKo(Database, game, state, Rng);
+                if (state.Outcome != CombatOutcome.Ongoing)
+                {
+                    break;
+                }
             }
 
             // Counter Attack (§2.3): surviving Front-Row hero counters direct physical attack for 1.00x phys (0 AP)
@@ -2317,7 +2479,7 @@ public sealed class CombatEngine
             }
 
             // Front-Row Collapse Emergency Back-Row Vault (§2.2)
-            if (FormationRules.ShouldTriggerEmergencyVault(state))
+            if (state.Outcome == CombatOutcome.Ongoing && FormationRules.ShouldTriggerEmergencyVault(state))
             {
                 IReadOnlyList<CombatantState> vaulted = FormationRules.ExecuteEmergencyVault(state);
                 tracker.EmergencyVaultTriggered = true;
@@ -2335,7 +2497,7 @@ public sealed class CombatEngine
                     Message = $"Front Row collapsed! {vaulted.Count} Back-Row hero(es) vaulted forward with Rattled (1 round)."
                 });
             }
-            else if (!AnyHeroAlive(state))
+            else if (state.Outcome == CombatOutcome.Ongoing && !AnyHeroAlive(state))
             {
                 state.Outcome = CombatOutcome.Defeat;
                 state.Phase = CombatPhase.BattleEnded;
@@ -2445,6 +2607,8 @@ public sealed class CombatEngine
         RoundExecutionTracker tracker,
         string exSourceLabel)
     {
+        CombatOrder effectiveExOrder = SanitizeCombatOrderForProgression(game, state, actor, exOrder, out _);
+
         ExTurnCalculator.ApplyExCooldown(actor);
         tracker.EarnedExTurnActorIds.Add(actor.Id);
         tracker.ExTurnActors.Add(actor.Id);
@@ -2455,7 +2619,7 @@ public sealed class CombatEngine
             Phase = state.Phase,
             EventType = TelemetryEventType.ExTurn,
             ActorId = actor.Id,
-            SkillId = exOrder.SkillId ?? "basic_attack",
+            SkillId = effectiveExOrder.SkillId ?? "basic_attack",
             Value = 1,
             StrainBefore = state.ActiveStrain,
             StrainAfter = state.ActiveStrain,
@@ -2472,7 +2636,7 @@ public sealed class CombatEngine
         });
 
         var soloChain = new ComboChainContext();
-        ExecutePlayerCombatOrder(game, state, actor, exOrder, soloChain, meal, preset, tracker);
+        ExecutePlayerCombatOrder(game, state, actor, effectiveExOrder, soloChain, meal, preset, tracker);
     }
 
     private void TryTriggerTorinShadowSnap(
@@ -2482,6 +2646,11 @@ public sealed class CombatEngine
         MealBuffSpec meal,
         DifficultyPresetDefinition preset)
     {
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes))
+        {
+            return;
+        }
+
         CombatantState? torin = HeroStatCalculator.FindHeroCombatant(state, "hero_torin");
         if (torin is null || !torin.IsBackRow || !torin.IsAlive || torin.ReserveAssistUsedThisRound)
         {
@@ -2534,6 +2703,11 @@ public sealed class CombatEngine
         DifficultyPresetDefinition preset,
         RoundExecutionTracker tracker)
     {
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes))
+        {
+            return;
+        }
+
         CombatantState? juno = HeroStatCalculator.FindHeroCombatant(state, "hero_juno");
         if (juno is null || !juno.IsBackRow || !juno.IsAlive || juno.ReserveAssistUsedThisRound)
         {
@@ -2582,6 +2756,11 @@ public sealed class CombatEngine
         int incomingDamage,
         RoundExecutionTracker tracker)
     {
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes))
+        {
+            return false;
+        }
+
         CombatantState? brenna = HeroStatCalculator.FindHeroCombatant(state, "hero_brenna");
         if (brenna is null ||
             !brenna.IsBackRow ||
@@ -2622,6 +2801,11 @@ public sealed class CombatEngine
         CombatantState lowHpAlly,
         MealBuffSpec meal)
     {
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes))
+        {
+            return;
+        }
+
         CombatantState? lyra = HeroStatCalculator.FindHeroCombatant(state, "hero_lyra");
         if (lyra is null || !lyra.IsBackRow || !lyra.IsAlive || lyra.ReserveAssistUsedThisRound)
         {
@@ -2708,10 +2892,14 @@ public sealed class CombatEngine
             if (front.IsDragon && !front.IsAlive)
             {
                 AspectLoomEngine.HandleDragonKo(Database, game, state, Rng);
+                if (state.Outcome != CombatOutcome.Ongoing)
+                {
+                    break;
+                }
             }
         }
 
-        if (FormationRules.ShouldTriggerEmergencyVault(state))
+        if (state.Outcome == CombatOutcome.Ongoing && FormationRules.ShouldTriggerEmergencyVault(state))
         {
             IReadOnlyList<CombatantState> vaulted = FormationRules.ExecuteEmergencyVault(state);
             tracker.EmergencyVaultTriggered = true;
@@ -2724,6 +2912,11 @@ public sealed class CombatEngine
 
     private void ExecutePhase3BackRowCpRegen(GameState game, CombatState state)
     {
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes))
+        {
+            return;
+        }
+
         for (int slot = 3; slot < 6; slot++)
         {
             CombatantState? backHero = FormationRules.GetHeroAtSlot(state, slot);
@@ -2747,6 +2940,11 @@ public sealed class CombatEngine
 
     private void ExecutePhase3PassiveAssists(GameState game, CombatState state, MealBuffSpec meal)
     {
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes))
+        {
+            return;
+        }
+
         CombatantState? nyssa = HeroStatCalculator.FindHeroCombatant(state, "hero_nyssa");
         if (nyssa is null || !nyssa.IsBackRow || !nyssa.IsAlive || nyssa.ReserveAssistUsedThisRound)
         {
@@ -2985,6 +3183,7 @@ public sealed class CombatEngine
         game.Party.ActiveFormation = state.ActiveFormation;
         game.Party.FrontIndices = [.. state.FrontIndices];
         game.Party.BackIndices = [.. state.BackIndices];
+        game.Party.EnsureSlotArraysNormalized();
 
         var exhaustedHeroIds = new List<string>();
         int activeKoCount = 0;
@@ -3129,6 +3328,9 @@ public sealed class CombatEngine
             }
         }
 
+        int partyCount = game.Party.Heroes.Count;
+        string expScopeLabel = partyCount == 1 ? "1 hero" : $"all {partyCount} heroes";
+
         game.Telemetry.Record(new TelemetryEvent
         {
             RoundNumber = state.RoundNumber,
@@ -3137,7 +3339,7 @@ public sealed class CombatEngine
             Value = baseExp,
             StrainBefore = state.ActiveStrain,
             StrainAfter = committedStrain,
-            Summary = $"Victory in {state.RoundNumber} rd(s)! +{baseExp} EXP (all 6), +{expResult.PartyXpBankAdded} XP Bank, +{zennyAwarded} Zenny, Delve Strain {committedStrain}%."
+            Summary = $"Victory in {state.RoundNumber} rd(s)! +{baseExp} EXP ({expScopeLabel}), +{expResult.PartyXpBankAdded} XP Bank, +{zennyAwarded} Zenny, Delve Strain {committedStrain}%."
         });
 
         return new BattleEndSummary
@@ -3309,12 +3511,102 @@ public sealed class CombatEngine
         return map;
     }
 
+    private static void SyncProgressionFlags(GameState game, CombatState state)
+    {
+        state.BoundProgression = game.Progression;
+        state.AllowReserveLanes = game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes);
+        state.AllowElementalCombos = game.Progression.HasFeature(CanonicalFeatureFlags.ElementalCombos);
+        state.AllowKithResonance = game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance);
+    }
+
+    private static bool IsDirectFrontCastableSkillCategory(SkillCategory category) => category is
+        SkillCategory.Base or
+        SkillCategory.CodexEnemy or
+        SkillCategory.CodexMentor or
+        SkillCategory.KithArt or
+        SkillCategory.Dragon or
+        SkillCategory.Hybrid;
+
+    private static bool IsValidKithArtSkill(SkillDefinition skill) =>
+        skill.Category == SkillCategory.KithArt ||
+        (skill.Category is SkillCategory.Base or SkillCategory.CodexEnemy or SkillCategory.CodexMentor &&
+         skill.StrainCost > 0);
+
+    private CombatOrder SanitizeCombatOrderForProgression(
+        GameState game,
+        CombatState state,
+        CombatantState actor,
+        CombatOrder order,
+        out SkillDefinition? baseSkill)
+    {
+        baseSkill = null;
+        if (order.ActionType is CombatActionType.Skill or CombatActionType.KithArt &&
+            !string.IsNullOrWhiteSpace(order.SkillId))
+        {
+            Database.Skills.TryGetValue(order.SkillId, out baseSkill);
+        }
+
+        bool isCastableSkillCategory = baseSkill is not null &&
+            IsDirectFrontCastableSkillCategory(baseSkill.Category);
+
+        bool isValidDragonOrder = baseSkill is not null &&
+            game.Progression.HasFeature(CanonicalFeatureFlags.DragonLoom) &&
+            actor.IsDragon &&
+            state.Dragon?.IsActive == true &&
+            state.Dragon.ActiveDragonSkillIds is not null &&
+            state.Dragon.ActiveDragonSkillIds.Contains(baseSkill.Id, StringComparer.Ordinal);
+
+        bool fallbackToAttack = order.ActionType switch
+        {
+            CombatActionType.Attack => false,
+            CombatActionType.KithArt =>
+                !game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance) ||
+                actor.IsDragon ||
+                baseSkill is null ||
+                !IsValidKithArtSkill(baseSkill),
+            CombatActionType.Skill =>
+                !game.Progression.HasFeature(CanonicalFeatureFlags.HeroSkills) ||
+                !isCastableSkillCategory ||
+                (baseSkill!.Category is SkillCategory.Dragon or SkillCategory.Hybrid && !isValidDragonOrder) ||
+                ((baseSkill.Category == SkillCategory.KithArt || baseSkill.StrainCost > 0) &&
+                    !game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance)) ||
+                (actor.IsDragon && !isValidDragonOrder),
+            _ => true
+        };
+
+        if (!fallbackToAttack)
+        {
+            return order;
+        }
+
+        if (order.ReservedStrainCost > 0)
+        {
+            KithResonanceEngine.ReleaseReservedStrain(state, order.ReservedStrainCost);
+        }
+
+        baseSkill = null;
+        return new CombatOrder
+        {
+            ActorId = actor.Id,
+            ActorSlotIndex = actor.SlotIndex,
+            IsPlayer = true,
+            ActionType = CombatActionType.Attack,
+            TargetIndex = order.TargetIndex,
+            TargetId = order.TargetId
+        };
+    }
+
     private void RecordWeaknessBreakInsight(
         GameState game,
         CombatState state,
         CombatantState actor,
         CombatantState enemy)
     {
+        if (!game.Progression.HasFeature(CanonicalFeatureFlags.ScanCodex))
+        {
+            return;
+        }
+
         IReadOnlyList<SkillInsightResult> results = SkillCodexEngine.RecordWeaknessBreak(game, Database, enemy.DefinitionId);
         for (int i = 0; i < results.Count; i++)
         {

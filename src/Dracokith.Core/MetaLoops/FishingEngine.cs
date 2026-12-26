@@ -264,8 +264,14 @@ public static class FishingEngine
 
         double bonus = 0.0;
 
-        foreach (string? accId in game.Party.EquippedAccessories.Values)
+        foreach (KeyValuePair<string, string?> kvp in game.Party.EquippedAccessories)
         {
+            if (!game.Party.HasHero(kvp.Key))
+            {
+                continue;
+            }
+
+            string? accId = kvp.Value;
             if (!string.IsNullOrWhiteSpace(accId) &&
                 db.Equipment.TryGetValue(accId, out EquipmentDefinition? eq) &&
                 eq.FishingWindowBonus > bonus)

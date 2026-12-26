@@ -79,3 +79,9 @@ Desktop.ini
 $RECYCLE.BIN/
 .directory
 .Trash-*
+
+# ==============================================================================
+# AI Agent / Teamwork Orchestration Metadata (Local Only)
+# ==============================================================================
+.agents/
+

@@ -71,7 +71,7 @@ $$\text{Character AGL} \ge 2 \times \text{Enemy Avg AGL} \quad \text{AND} \quad 
 * **Strategic Value**: EX Turns elevate gear selection from mindless linear "equip highest DEF" upgrades into genuine speed-breakpoint engineering. Stripping heavy armor to clear an EX-Turn threshold doubles a unit's action economy—letting Ryu transform and attack immediately, enabling self-contained `Focus` → `Shadowwalk` nuke cycles, or allowing a fast support like Nina to cast `Influence` before Weretiger Rei acts.
 
 #### Battle Formations (6 Total)
-*Breath of Fire III* expands *BoF II*'s formation concept into six high-contrast tactical stances (3 available naturally; 3 unlocked via the grown-up Wyndia Hide-and-Seek kids as Masters). Formations decouple marching leader from combat positioning and govern both stat multipliers and enemy aggro probability:
+*Breath of Fire III* expands *BoF II*'s formation concept into six high-contrast tactical stances (3 available naturally; 3 unlocked via the grown-up Wyndia Hide-and-Seek kids as Masters). Formations decouple marching leader from combat positioning and govern both stat multipliers and enemy aggro probability. Crucially for UI restraint, Formations are configured outside combat (never occupying permanent battle-root buttons) and are locked strictly to **`Normal`** whenever only one party member is active (`Party == 1`):
 
 | Formation | Unlock Source | Position Modifiers | Enemy Target Distribution (Pos 1 / 2 / 3) | Systems Design Assessment |
 | :--- | :--- | :--- | :--- | :--- |
@@ -153,6 +153,20 @@ Across the world, Ryu uncovers **18 Dragon Genes**—pentagonal or circular Chry
 
 **Why It Shines**: Unlike *BoF II*'s one-turn AP-nuke spells, *BoF III* makes transformation an **ongoing resource-management puzzle and joyful chemistry set**. Discovering that `Reverse` turns `Flame` into Frost, or that `Failure` actually tames `Infinity`, rewards curiosity with genuine "eureka" moments.
 
+#### Combat UI & Ergonomics Anatomy
+A major reason *Breath of Fire III*'s seamless diagonal battles remain brisk and readable decades later is Capcom's disciplined **"Less Is More" progressive-disclosure HUD** (documented in Capcom USA's official PlayStation Instruction Manual). Rather than carpeting the screen in persistent stat sidebars, formation toggles, or scrolling combat logs, *BoF III* surfaces only the active character's immediate decision:
+
+| HUD Zone / Control | Exact *BoF III* Behavior | Ergonomic & Readability Payoff |
+| :--- | :--- | :--- |
+| **5-Icon Root Cluster** | Compact icon ring near the active hero (`ATK`, `ABL`, `USE`, `DEF`, `EXA`, summarized in §2.1 above). | Caps root choices at 5 clear actions; never floods the stage with unnested sub-skills or meta toggles. |
+| **Shoulder Modifiers (`L1` / `R1`)** | `L1` triggers **`CHG`** (Auto-Attack `Charge`); `R1` triggers **`ESC`** (Escape, confirmed with `X`). | Keeps macro combat utilities completely off the root icon cluster while staying 1 button away. |
+| **`ABL` Progressive Submenus** | Drills down into clean categorized tabs (`HEAL`, `ASSIST`, `ATTACK`, `SKILL`) plus Ryu's **`Accession`** -> compact **3-slot Dragon Gene splicer modal** (`Reversion` replaces `Accession` while transformed). | Complex 18-gene alchemy stays completely hidden until Ryu explicitly asks to splice, keeping routine turns frictionless. |
+| **`USE` Nested Utility Tree** | Groups **`ITEM`**, **`WEAPON`**, **`ARMOR`**, and **`OPTION`** under one root icon. | Tucks mid-battle weapon/armor swaps (for elemental matchups or Weight/EX-Turn adjustments) neatly out of root sight. |
+| **Direct On-Sprite Targeting** | Confirming `ATK` or a targeted `ABL`/`USE` choice dismisses the menu and places a direct target cursor on the enemy or ally sprite on-stage. | Eliminates pre-action target-cycler clutter; keeps the player's eyes on enemy animations and diagonal positioning. |
+| **Minimal Corner Strip & Execution Hiding** | Compact 3-character corner status plates show only **Name**, **`HP`**, and **`AP`** (paired with a 1-line bottom description bar while browsing items/skills). Command chrome vanishes during resolution, leaving a 1-line top skill callout and floating world-space gold `!` / blue `?` (`Examine`) cues and damage popups. | **Zero** permanent enemy stat sidebars or scrolling combat logs; leaves an estimated **`~75%+`** unobstructed battlefield during command input *(a layout-derived approximation from Capcom's official PS1 USA manual diagrams and minimal HUD plate footprints, not a raw `320×240` framebuffer pixel measurement)* and nearly 100% during animations. |
+
+* **Formation Gating as Early-Game Declutter**: As noted under *Battle Formations* above, when `Party == 1` (Dauna Mine and early Cedar Woods), formation selection is locked out with **`Normal`** always active—preventing players from confronting tactical positioning chrome before they even have teammates to position.
+
 ---
 
 ### 2.2 Meso Loop: Camp, World Map, Field Actions & 3D Exploration
@@ -200,6 +214,20 @@ Holding `R1` + D-pad rotates and tilts the isometric camera around the environme
 Few JRPGs commit as fully to structural aging as *Breath of Fire III*.
 * **Act I (Childhood)**: A warm, picaresque runaway story. Ryu hatches in Dauna Mine, flees into Cedar Woods, and is taken in by rough-edged orphans Rei and Teepo. When mobsters Balio and Sunder torch their home and scatter the trio, Ryu's quest is intimately personal—surviving, befriending Princess Nina, inventor Momo, mutant plant Peco, and brooding Guardian Garr, culminating in the Genmel Contest of Champions and Garr's shocking ambush/duel at **Angel Tower**.
 * **The Time Skip → Act II (Adulthood)**: Years later, a visibly taller, calmer Ryu awakens working at Dauna Mine. The game's macro-goal pivots from scrappy survival to an **existential mythic pilgrimage**: tracking down a traumatized Rei, restoring the ancient Black Ship to cross the forbidden Outer Sea, uncovering the extinct Brood's legacy in Dragnier, surviving the Desert of Death, and ascending the ruined sci-fi orbital sanctuary **Caer Xhan / Station Myria** to confront the goddess Myria. Revisiting Act I locations years later—including watching Wyndia's street kids grow into adult Masters—gives the world rare temporal continuity.
+
+#### Organic Party Recruitment & Mechanic Onboarding Cadence (Act I → Act II)
+Just as *BoF III*'s battle HUD practices progressive disclosure within a single turn, its campaign uses **party size as an organic tutorial throttle**. Rather than dumping a full 6-character roster, 18 Dragon Genes, 17 Masters, and the Faerie Village on the player in Minute 1, Capcom structures Act I through Act II as an incremental **`Travel → Story Beat → Recruit → New Gameplay Layer`** rhythm where each companion naturally expands both field verbs and combat depth:
+
+| Beat | Region / Story Milestone | Party Composition (`Size`) | Systems & Mechanics Organically Introduced |
+| :-: | :--- | :--- | :--- |
+| **1** | **Dauna Mine Prologue** | Solo Dragon Whelp (`Party = 1`) | Bare-bones combat literacy + dramatic narrative spectacle preview of Dragon Breath before stripping power back to basics. |
+| **2** | **Cedar Woods Escape** | Solo Child Ryu (`Party = 1`) | Pure `ATK`/`DEF`/`USE` fundamentals, `Sword Slash` field verb, and locked `Normal` formation (`Party == 1`) with minimal 1-hero HUD noise. |
+| **3** | **Cedar Woods → McNeil Village** | `+Rei & Teepo` (`Party = 3`) | Unlocks **Field Leader Cycling (`L1`)**, **Personal Actions** (`Pick Lock`, `Kick`), **3-slot Formations** (`Normal`/`Attack`/`Defense`), **`Examine`** (Cedar Woods pink Goblins carrying `Influence`), **Camp**, **Fishing** (McNeil gear shop), and the first **Master** (**Mygas** after Nue). |
+| **4** | **Balio & Sunder Crisis → Wyndia** | Ryu solo → `+Nina` (`Party = 2`) | Narrative crisis scatters Rei & Teepo and awakens **`Accession`** with a **single starter `Flame` gene** (Whelp)—teaching AP entry/upkeep and breath attacks without dumping all 18 genes at once—while waking at **Bunyan**'s hut unlocks the first physical **Master**; meeting **Nina** rebuilds a clean duo adding offensive/healing magic and `Chrysm Wand`. |
+| **5** | **Momo's Tower** | `+Momo` (`Party = 3`) | Restores the 3-hero active battle cap; adds `Bazooka / Cannon` masonry/switch field verbs and high-PWR/low-ACC build tradeoffs. |
+| **6** | **The Plant** | `+Peco` (`Party = 4`) | Exceeding the 3-slot battle cap **organically unlocks Camp Party Swapping**; adds `Headbutt / Rock-Kick` (inheriting Teepo's physical field role and unlocking Master Meryleep) plus a Level-1 Master growth sandbox. |
+| **7** | **Genmel Contest of Champions** | `+Garr` (`Party = 5`) | Adds `Heavy Push` boulder puzzles and heavy frontline durability heading into Angel Tower and the Act I climax. |
+| **8** | **Act II Time Skip** | `+Rei` rejoins (`Party = 6`) | Completes the permanent 6-hero roster (Adult Ryu posture evolution + Weretiger `Influence` synergy), opens the **Faerie Village**, unlocks advanced Master Formations (`Chain`, `Magic`, `Refuge` via the grown-up Wyndia kids), and layers in **`Fusion` Hybrids** plus late-tier (`Trance`/`Infinity`) Dragon Genes. |
 
 #### The Masters / Apprenticeship System (All 17 Masters)
 Introduced here as *Breath of Fire*'s answer to rigid JRPG job classes, the **Master System** lets any character apprentice to one of **17 eccentric NPC mentors** scattered across the world. Every level gained under a Master modifies the character's natural stat gains (stats never decrease; negative modifiers merely reduce or floor that level's growth to 0), grants optional active **Will** passives, and teaches unique Skills or Formations once consecutive level thresholds are reached.
@@ -297,6 +325,7 @@ Ikehara described his tonal ideal as *"something where you can't clearly disting
 5. **Best-in-Class Opt-In Side Economy (Fishing + Manillo Barter)**: *Breath of Fire III* proved a fishing minigame can be genuinely fun on its own mechanical merits (depth reading + rhythm `TECH` + tension fighting) while rewarding mastery with relevant consumables, Master access, and endgame barter equipment.
 6. **Expressive Pixel Craft & Seamless Field Staging**: Fighting directly on the rotatable 3D field preserved spatial grounding, while Capcom's animation craft told Ryu's coming-of-age arc purely through posture, sword swings, and battle reactions.
 7. **Radical Musical & Philosophical Identity**: Pairing jazz-fusion warmth with a quiet, empathetic interrogation of paternalism vs. autonomy gave *Breath of Fire III* a timeless soul completely distinct from its late-'90s peers.
+8. **Restrained Combat HUD & Organic Onboarding Pacing**: Tucking `CHG`/`ESC` onto `L1`/`R1`, nesting `Accession` and gear swaps under a clean 5-icon root cluster, hiding menus during animations, and pacing companions and mechanics organically across Act I (`Party 1 → 3 → 2 → 4 → 5 → 6`) let deep systems feel inviting rather than overwhelming.
 
 ---
 
@@ -333,6 +362,8 @@ Ikehara described his tonal ideal as *"something where you can't clearly disting
 * **Classless Mentor Progression**: Keep eccentric world-scattered Masters who reshape character builds and reward playful side-feats—freeing players from rigid job trees while keeping cast members visually and mechanically distinct.
 * **Tactile, Economically Integrated Fishing**: Design fishing (or equivalent gathering craft) as a genuinely rhythmic, skill-expressive palette cleanser with strong audio identity and direct barter hooks into consumables and mid/endgame gear—kept 99% optional.
 * **Expressive 2.5D Craft & Genre-Defying Audio**: Pair expressive hand-animated sprites (where animations visually evolve with narrative growth!) with a cohesive, non-cliché musical palette and morally complex, empathetic antagonists.
+* **Progressive-Disclosure Combat HUD ("Less Is More")**: Honor *BoF III*'s clean 5-icon root cluster, shoulder-button secondary modifiers, direct on-sprite targeting, zero permanent sidebars, and execution-phase UI hiding so players admire the battlefield instead of fighting a wall of buttons.
+* **Party-Size-Throttled Mechanic Onboarding**: Introduce companions and systemic layers organically through `Travel → Story Beat → Recruit` (starting with solo fundamentals and a single starter Dragon kit before scaling to full squad synergy) rather than front-loading every system on Turn 1.
 
 ### Systems to Re-Engineer
 * **Transparent, Respec-Friendly Masters**: Display exact stat-growth modifiers, active passives, and skill progress bars directly in the mentor UI; track skill progress cumulatively (never resetting on switch) or adopt *BoF IV*'s task-based unlocks alongside level milestones.
@@ -362,3 +393,6 @@ Ikehara described his tonal ideal as *"something where you can't clearly disting
    * **Examine Disassembly Rates**: PS1 RAM/assembly analysis of vanilla Tier 1–7 Examine rates (r/breathoffire Faster Learning ROMhack documentation)
    * **Faerie Village & Fishing**: [arrpeegeez.com/2023/02/breath-of-fire-iii-walkthrough-faerie.html](https://www.arrpeegeez.com/2023/02/breath-of-fire-iii-walkthrough-faerie.html); [strategywiki.org/wiki/Breath_of_Fire_III/Fishing](https://strategywiki.org/wiki/Breath_of_Fire_III/Fishing); [bof.fandom.com/wiki/Fishing_Spot](https://bof.fandom.com/wiki/Fishing_Spot)
    * **Desert of Death Localization Analysis**: [bof.fandom.com/wiki/Desert_of_Death](https://bof.fandom.com/wiki/Desert_of_Death); GameFAQs Board #41118049
+5. **Official Manual & Onboarding References**:
+   * **Capcom USA Official PlayStation Instruction Manual**: *Breath of Fire III (USA)* — [videogamemanual.com/ps1/Breath of Fire III (USA).pdf](https://www.videogamemanual.com/ps1/Breath%20of%20Fire%20III%20(USA).pdf) (battle command icons `ATK`/`ABL`/`USE`/`DEF`/`EXA`, `L1`/`R1` modifiers, `USE` submenu tree, corner HUD layout)
+   * **Act I–II Progression & Onboarding Guides**: [strategywiki.org/wiki/Breath_of_Fire_III](https://strategywiki.org/wiki/Breath_of_Fire_III); [rpggamers.com](https://www.rpggamers.com/) *Breath of Fire III* Act I Walkthrough & Recruitment Cadence

@@ -40,8 +40,7 @@ public partial class CombatBillboardActor3D : Node3D
     private StandardMaterial3D _barrierMaterial = null!;
     private MeshInstance3D _chargeRing = null!;
     private StandardMaterial3D _chargeMaterial = null!;
-    private Label3D _overheadLabel = null!;
-    private Label3D _subBadgeLabel = null!;
+    private Label3D _urgentCalloutLabel = null!;
     private Node3D _popupRoot = null!;
 
     private bool _nodesBuilt;
@@ -64,6 +63,9 @@ public partial class CombatBillboardActor3D : Node3D
     private bool _isAlive = true;
     private bool _isBackRow;
     private bool _isSwapSource;
+    private bool _isHovered;
+    private bool _isAllyTarget;
+    private bool _hasBaselineAura;
 
     public string ActorId { get; private set; } = string.Empty;
     public string DefinitionId { get; private set; } = string.Empty;
@@ -76,6 +78,16 @@ public partial class CombatBillboardActor3D : Node3D
     public bool IsMergedVisual { get; private set; }
     public bool IsTargetSelected { get; private set; }
     public bool IsActiveCommandActor { get; private set; }
+    public bool IsAliveVisual => _isAlive;
+    public float WorldWidth => _nodesBuilt ? _quadMesh.Size.X * _baseScale : HeroQuadWidth;
+    public float WorldHeight => _nodesBuilt ? _quadMesh.Size.Y * _baseScale : HeroQuadHeight;
+    public Vector3 WorldFeetPosition => GlobalPosition;
+    public Vector3 WorldCenterPosition =>
+        GlobalPosition + new Vector3(0.0f, _nodesBuilt ? _quadMesh.Size.Y * 0.5f : HeroQuadHeight * 0.5f, 0.0f)
+        + _lungeOffset + _recoilOffset;
+    public Vector3 WorldHeadPosition =>
+        GlobalPosition + new Vector3(0.0f, (_nodesBuilt ? _quadMesh.Size.Y * 0.5f * (1.0f + _baseScale) : HeroQuadHeight) + 0.14f, 0.0f)
+        + _lungeOffset + _recoilOffset;
 
     public override void _Ready()
     {
@@ -178,8 +190,8 @@ public partial class CombatBillboardActor3D : Node3D
             _chargeRing.Scale = Vector3.One * (0.94f + (0.12f * pulse));
         }
 
-        // Pulse ground ring on active command actor or selected target
-        if (IsActiveCommandActor || IsTargetSelected || _isSwapSource)
+        // Pulse ground ring on active command actor, selected target, swap source, or hover
+        if (IsActiveCommandActor || IsTargetSelected || _isSwapSource || _isHovered)
         {
             float ringPulse = 0.94f + (0.09f * MathF.Sin(_idleBobPhase * 3.0f));
             _groundRing.Scale = new Vector3(ringPulse, 1.0f, ringPulse);
@@ -189,7 +201,7 @@ public partial class CombatBillboardActor3D : Node3D
             _groundRing.Scale = Vector3.One;
         }
 
-        // Update floating damage/heal/status popups
+        // Update floating damage/heal/status popups with crisp 0.12s pop-in scale ease
         for (int i = _activePopups.Count - 1; i >= 0; i--)
         {
             FloatingPopupEntry entry = _activePopups[i];
@@ -208,6 +220,12 @@ public partial class CombatBillboardActor3D : Node3D
             }
 
             entry.Label.Position += entry.Velocity * dt;
+            float popT = Math.Clamp(entry.Elapsed / 0.12f, 0.0f, 1.0f);
+            float popScale = popT < 1.0f
+                ? 0.65f + (0.45f * Mathf.Ease(popT, 0.35f)) - (0.10f * popT)
+                : 1.0f;
+            entry.Label.Scale = new Vector3(popScale, popScale, popScale);
+
             float fadeStart = entry.Duration * 0.58f;
             float alpha = entry.Elapsed <= fadeStart
                 ? 1.0f
@@ -312,7 +330,12 @@ public partial class CombatBillboardActor3D : Node3D
             ? (!_isAlive ? 0.80f : (IsMergedVisual ? 0.62f : (IsDragonVisual ? 1.08f : (_isBackRow ? 0.84f : 1.0f))))
             : (!_isAlive ? 0.78f : 1.0f);
 
+        // Frame-0 sprite quad sync so analytic 3D raycast picking and 2D reticle projection are exact before _Process runs
+        _spriteMesh.Position = new Vector3(0.0f, _quadMesh.Size.Y * 0.5f, 0.0f) + _lungeOffset + _recoilOffset;
+        _spriteMesh.Scale = new Vector3(_baseScale, _baseScale, _baseScale);
+
         // Aura intensity and color: dynamic StrainBand pulse on Dragon Kael, subtle tether/status aura on others
+        _hasBaselineAura = true;
         if (IsDragonVisual && _isAlive)
         {
             StrainBand band = combat.CurrentStrainBand;
@@ -355,10 +378,8 @@ public partial class CombatBillboardActor3D : Node3D
         }
         else
         {
-            _billboardMaterial.SetShaderParameter("aura_color", UiThemeFactory.DraconicAzure);
-            _billboardMaterial.SetShaderParameter("aura_strength", 0.0f);
-            _billboardMaterial.SetShaderParameter("aura_pulse_speed", 3.0f);
-            _billboardMaterial.SetShaderParameter("strain_ratio", 0.0f);
+            _hasBaselineAura = false;
+            ApplySelectionAuraIfEligible();
         }
 
         // Glowing Flat Barrier Ring (Boss 2 Aegis-Warden 95/130 & Practice Golem Flat Barrier 100)
@@ -378,15 +399,23 @@ public partial class CombatBillboardActor3D : Node3D
         }
 
         UpdateGroundRingColor();
-        UpdateOverheadLabels(combatant, combat);
+        UpdateUrgentCallout(combatant);
     }
 
-    public void SetHighlights(bool isActiveCommand, bool isTargetSelected, bool isSwapSource)
+    public void SetHighlights(
+        bool isActiveCommand,
+        bool isTargetSelected,
+        bool isSwapSource,
+        bool isHovered = false,
+        bool isAllyTarget = false)
     {
         IsActiveCommandActor = isActiveCommand;
         IsTargetSelected = isTargetSelected;
         _isSwapSource = isSwapSource;
+        _isHovered = isHovered;
+        _isAllyTarget = isAllyTarget;
         UpdateGroundRingColor();
+        ApplySelectionAuraIfEligible();
     }
 
     public void PlayLunge(Vector3 targetWorldPos, float speedMult = 1.0f)
@@ -583,33 +612,20 @@ public partial class CombatBillboardActor3D : Node3D
         };
         AddChild(_chargeRing);
 
-        // Overhead nameplate + mini HP/tag
-        _overheadLabel = new Label3D
+        // Urgent-only minimal world-space callout (hidden on all idle/normal actors)
+        _urgentCalloutLabel = new Label3D
         {
-            Name = "OverheadLabel",
+            Name = "UrgentCalloutLabel",
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
             FontSize = 24,
-            OutlineSize = 6,
-            PixelSize = 0.0082f,
-            Modulate = UiThemeFactory.TextLight,
-            OutlineModulate = new Color(0.06f, 0.06f, 0.10f, 0.95f)
+            OutlineSize = 7,
+            PixelSize = 0.0085f,
+            Modulate = UiThemeFactory.AntiqueGoldBright,
+            OutlineModulate = new Color(0.05f, 0.05f, 0.09f, 0.96f),
+            Visible = false
         };
-        AddChild(_overheadLabel);
-
-        // Floating tactical sub-badge (CP regen on Back Row, Barrier value, Guard, Merged, Charging)
-        _subBadgeLabel = new Label3D
-        {
-            Name = "SubBadgeLabel",
-            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-            NoDepthTest = true,
-            FontSize = 21,
-            OutlineSize = 6,
-            PixelSize = 0.0078f,
-            Modulate = UiThemeFactory.DraconicAzure,
-            OutlineModulate = new Color(0.05f, 0.05f, 0.09f, 0.95f)
-        };
-        AddChild(_subBadgeLabel);
+        AddChild(_urgentCalloutLabel);
 
         _popupRoot = new Node3D { Name = "FloatingPopups" };
         AddChild(_popupRoot);
@@ -688,6 +704,37 @@ public partial class CombatBillboardActor3D : Node3D
         }
     }
 
+    private void ApplySelectionAuraIfEligible()
+    {
+        if (!_nodesBuilt || _hasBaselineAura)
+        {
+            return;
+        }
+
+        if (_isAlive && IsTargetSelected)
+        {
+            Color rimCol = _isAllyTarget ? UiThemeFactory.HpGreen : UiThemeFactory.AntiqueGoldBright;
+            _billboardMaterial.SetShaderParameter("aura_color", rimCol);
+            _billboardMaterial.SetShaderParameter("aura_strength", 0.45f);
+            _billboardMaterial.SetShaderParameter("aura_pulse_speed", 4.0f);
+            _billboardMaterial.SetShaderParameter("strain_ratio", 0.0f);
+        }
+        else if (_isAlive && _isHovered)
+        {
+            _billboardMaterial.SetShaderParameter("aura_color", UiThemeFactory.DraconicAzure);
+            _billboardMaterial.SetShaderParameter("aura_strength", 0.30f);
+            _billboardMaterial.SetShaderParameter("aura_pulse_speed", 3.2f);
+            _billboardMaterial.SetShaderParameter("strain_ratio", 0.0f);
+        }
+        else
+        {
+            _billboardMaterial.SetShaderParameter("aura_color", UiThemeFactory.DraconicAzure);
+            _billboardMaterial.SetShaderParameter("aura_strength", 0.0f);
+            _billboardMaterial.SetShaderParameter("aura_pulse_speed", 3.0f);
+            _billboardMaterial.SetShaderParameter("strain_ratio", 0.0f);
+        }
+    }
+
     private void UpdateGroundRingColor()
     {
         if (!_nodesBuilt)
@@ -700,8 +747,8 @@ public partial class CombatBillboardActor3D : Node3D
 
         if (!_isAlive)
         {
-            col = new Color(0.28f, 0.28f, 0.34f, 0.25f);
-            emissionEnergy = 0.1f;
+            col = new Color(0.26f, 0.26f, 0.32f, 0.20f);
+            emissionEnergy = 0.08f;
         }
         else if (_isSwapSource)
         {
@@ -710,25 +757,32 @@ public partial class CombatBillboardActor3D : Node3D
         }
         else if (IsTargetSelected)
         {
-            col = new Color(UiThemeFactory.StrainFeral, 0.95f);
-            emissionEnergy = 2.1f;
+            col = _isAllyTarget
+                ? new Color(UiThemeFactory.HpGreen, 0.95f)
+                : new Color(UiThemeFactory.StrainFeral, 0.95f);
+            emissionEnergy = 2.15f;
         }
         else if (IsActiveCommandActor)
         {
             col = new Color(UiThemeFactory.AntiqueGoldBright, 0.95f);
             emissionEnergy = 2.1f;
         }
+        else if (_isHovered)
+        {
+            col = new Color(UiThemeFactory.DraconicAzure, 0.78f);
+            emissionEnergy = 1.4f;
+        }
         else if (IsPlayer)
         {
             col = _isBackRow
-                ? new Color(UiThemeFactory.DraconicAzure, 0.42f)
-                : new Color(UiThemeFactory.AntiqueGold, 0.50f);
-            emissionEnergy = _isBackRow ? 0.65f : 0.75f;
+                ? new Color(UiThemeFactory.DraconicAzure, 0.26f)
+                : new Color(UiThemeFactory.AntiqueGold, 0.32f);
+            emissionEnergy = _isBackRow ? 0.35f : 0.45f;
         }
         else
         {
-            col = new Color(new Color("#C44D4D"), 0.55f);
-            emissionEnergy = 0.8f;
+            col = new Color(new Color("#C44D4D"), 0.28f);
+            emissionEnergy = 0.40f;
         }
 
         _groundRingMaterial.AlbedoColor = col;
@@ -736,106 +790,47 @@ public partial class CombatBillboardActor3D : Node3D
         _groundRingMaterial.EmissionEnergyMultiplier = emissionEnergy;
     }
 
-    private void UpdateOverheadLabels(CombatantState combatant, CombatState combat)
+    private void UpdateUrgentCallout(CombatantState combatant)
     {
-        float topY = (_quadMesh.Size.Y * _baseScale) + 0.18f;
-        _overheadLabel.Position = new Vector3(0.0f, topY, 0.0f);
-        _subBadgeLabel.Position = new Vector3(0.0f, topY + 0.30f, 0.0f);
+        float topY = (_quadMesh.Size.Y * 0.5f * (1.0f + _baseScale)) + 0.24f;
+        _urgentCalloutLabel.Position = new Vector3(0.0f, topY, 0.0f);
+
+        if (!_isAlive)
+        {
+            _urgentCalloutLabel.Visible = false;
+            return;
+        }
 
         if (combatant.IsPlayer)
         {
-            string rowTag = _isBackRow ? $"B{combatant.SlotIndex}" : $"F{combatant.SlotIndex}";
-            string formSuffix = IsDragonVisual ? " [DRAGON]" : string.Empty;
-            _overheadLabel.Text = $"{rowTag} {combatant.DisplayName}{formSuffix}";
-            _overheadLabel.Modulate = !_isAlive
-                ? UiThemeFactory.TextDisabled
-                : (IsActiveCommandActor ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextLight);
-
-            if (!_isAlive)
+            if (IsMergedVisual)
             {
-                _subBadgeLabel.Text = "KO";
-                _subBadgeLabel.Modulate = UiThemeFactory.StrainFeral;
-                _subBadgeLabel.Visible = true;
-            }
-            else if (IsMergedVisual)
-            {
-                _subBadgeLabel.Text = "BOND MERGED";
-                _subBadgeLabel.Modulate = UiThemeFactory.DraconicAzure;
-                _subBadgeLabel.Visible = true;
-            }
-            else if (_isBackRow)
-            {
-                int cpPct = (int)Math.Round(combatant.BackRowCpRate * 100.0);
-                _subBadgeLabel.Text = $"CP +{cpPct}% AP / +5% HP";
-                _subBadgeLabel.Modulate = UiThemeFactory.DraconicAzure;
-                _subBadgeLabel.Visible = true;
-            }
-            else if (combatant.IsGuarding)
-            {
-                _subBadgeLabel.Text = "GUARD + OBSERVE";
-                _subBadgeLabel.Modulate = UiThemeFactory.AntiqueGoldBright;
-                _subBadgeLabel.Visible = true;
-            }
-            else if (IsDragonVisual)
-            {
-                StrainBand band = combat.CurrentStrainBand;
-                string bandTag = band switch
-                {
-                    StrainBand.ResonantOverdrive => "OVERDRIVE +20%",
-                    StrainBand.FeralBrink => combatant.HasStatus(StatusId.StatusTethered) ? "FERAL [TETHERED]" : "FERAL BRINK +35% PIERCE",
-                    StrainBand.OverburnBacklash => "OVERBURN 100%",
-                    _ => "HARMONIC"
-                };
-                _subBadgeLabel.Text = bandTag;
-                _subBadgeLabel.Modulate = UiThemeFactory.GetStrainBandColor(band);
-                _subBadgeLabel.Visible = true;
-            }
-            else if (combatant.HasStatus(StatusId.StatusRattled))
-            {
-                _subBadgeLabel.Text = "RATTLED (VAULT)";
-                _subBadgeLabel.Modulate = UiThemeFactory.StrainOverdrive;
-                _subBadgeLabel.Visible = true;
+                _urgentCalloutLabel.Text = "MERGED";
+                _urgentCalloutLabel.Modulate = UiThemeFactory.DraconicAzure;
+                _urgentCalloutLabel.Visible = true;
             }
             else
             {
-                _subBadgeLabel.Visible = false;
+                _urgentCalloutLabel.Visible = false;
             }
         }
         else
         {
-            string hpText = combatant.IsScanned
-                ? $"{combatant.CurrentHp}/{combatant.EffectiveMaxHp}"
-                : $"{(int)Math.Ceiling(100.0 * combatant.CurrentHp / Math.Max(1, combatant.EffectiveMaxHp))}%";
-            _overheadLabel.Text = _isAlive ? $"{combatant.DisplayName} ({hpText})" : $"{combatant.DisplayName} [KO]";
-            _overheadLabel.Modulate = !_isAlive
-                ? UiThemeFactory.TextDisabled
-                : (IsTargetSelected ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.ParchmentLight);
-
-            if (!_isAlive)
+            if (combatant.IsChargingUltimate)
             {
-                _subBadgeLabel.Visible = false;
-            }
-            else if (combatant.IsChargingUltimate)
-            {
-                _subBadgeLabel.Text = "!! CHARGING ULTIMATE !!";
-                _subBadgeLabel.Modulate = UiThemeFactory.StrainOverburn;
-                _subBadgeLabel.Visible = true;
+                _urgentCalloutLabel.Text = "⚠ CHARGING!";
+                _urgentCalloutLabel.Modulate = UiThemeFactory.StrainFeral;
+                _urgentCalloutLabel.Visible = true;
             }
             else if (combatant.HasStatus(StatusId.StatusDisrupted))
             {
-                _subBadgeLabel.Text = "DISRUPTED (+25% DMG)";
-                _subBadgeLabel.Modulate = UiThemeFactory.AntiqueGoldBright;
-                _subBadgeLabel.Visible = true;
-            }
-            else if (combatant.FlatBarrierValue > 0)
-            {
-                _subBadgeLabel.Text = $"FLAT BARRIER {combatant.FlatBarrierValue}";
-                _subBadgeLabel.Modulate = new Color("#6EEBFF");
-                _subBadgeLabel.Visible = true;
+                _urgentCalloutLabel.Text = "STAGGERED";
+                _urgentCalloutLabel.Modulate = UiThemeFactory.AntiqueGoldBright;
+                _urgentCalloutLabel.Visible = true;
             }
             else
             {
-                _subBadgeLabel.Visible = false;
+                _urgentCalloutLabel.Visible = false;
             }
         }
     }

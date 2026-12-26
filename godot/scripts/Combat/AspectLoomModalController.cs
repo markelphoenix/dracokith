@@ -1,4 +1,5 @@
 using Dracokith.App;
+using Dracokith.Core.Combat;
 using Dracokith.Core.Data;
 using Dracokith.Core.Dragon;
 using Dracokith.Core.Models;
@@ -7,15 +8,24 @@ using Godot;
 namespace Dracokith.Combat;
 
 /// <summary>
-/// Dedicated interactive 3-Slot Modular Dragon Aspect Loom Modal:
-/// Slot 1 Chassis (<c>Whelp</c> / <c>Vanguard</c> / <c>Bond</c> + 5 Ally-Resonance Hybrids) x
+/// Progressive 3-Slot Modular Dragon Aspect Loom Modal (F15):
+/// Slot 1 Chassis (<c>Whelp</c> / <c>Vanguard</c> / <c>Bond</c> + Ally-Resonance Hybrids) x
 /// Slot 2 Affinity (<c>Ember</c> / <c>Gale</c> / <c>Tide</c> / <c>Stone</c>) x
-/// Slot 3 Catalyst (<c>Invert</c> / <c>Ascend</c> / <c>Anchor</c>) with live
-/// <see cref="AspectLoomEngine.PreviewSplice"/> stat/AP/Strain/element/skill preview and
+/// Slot 3 Catalyst (<c>Invert</c> / <c>Ascend</c> / <c>Anchor</c>) with pooled slot controls
+/// (zero focus-dropping <c>QueueFree()</c> rebuilds), strict recruited living Front-Row Bond
+/// partner filtering, <c>LivingFront &gt;= 2</c> guard, clean unlocked vs. discovery-gated separation,
+/// live <see cref="AspectLoomEngine.PreviewSplice"/> stat/AP/Strain/element/skill preview, and
 /// 64x64 procedural Dragon sprite preview.
 /// </summary>
 public partial class AspectLoomModalController : Control
 {
+    private sealed class PooledSkillCard
+    {
+        public PanelContainer Card { get; init; } = null!;
+        public Label TitleLabel { get; init; } = null!;
+        public Label DescLabel { get; init; } = null!;
+    }
+
     private static readonly string[] CanonicalChassisOrder = ["chassis_whelp", "chassis_vanguard", "chassis_bond"];
     private static readonly string[] CanonicalAffinityOrder = ["affinity_ember", "affinity_gale", "affinity_tide", "affinity_stone"];
     private static readonly string[] CanonicalCatalystOrder = ["catalyst_invert", "catalyst_ascend", "catalyst_anchor"];
@@ -29,14 +39,30 @@ public partial class AspectLoomModalController : Control
         string bondPartnerHeroId);
 
     [Signal]
+    public delegate void ModalOpenedEventHandler();
+
+    [Signal]
     public delegate void ModalClosedEventHandler();
+
+    private readonly Dictionary<string, Button> _chassisButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _partnerButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _affinityButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _catalystButtons = new(StringComparer.Ordinal);
+    private readonly Label[,] _statCells = new Label[7, 4];
+    private readonly List<PooledSkillCard> _skillCards = [];
 
     private bool _uiBuilt;
     private VBoxContainer _chassisList = null!;
+    private Label _chassisDiscoveryHint = null!;
     private VBoxContainer _partnerSection = null!;
     private VBoxContainer _partnerList = null!;
+    private Label _partnerHintLabel = null!;
     private VBoxContainer _affinityList = null!;
+    private Button _noneAffinityButton = null!;
+    private Label _affinityDiscoveryHint = null!;
     private VBoxContainer _catalystList = null!;
+    private Button _noneCatalystButton = null!;
+    private Label _catalystDiscoveryHint = null!;
 
     private PanelContainer _spriteFrame = null!;
     private TextureRect _dragonPreviewRect = null!;
@@ -66,24 +92,53 @@ public partial class AspectLoomModalController : Control
         IsOpen = false;
     }
 
-    public override void _UnhandledInput(InputEvent @event)
+    public override void _Process(double delta)
+    {
+        if (!IsOpen || !Visible || IsDebugOverlayOpen())
+        {
+            return;
+        }
+
+        EnsureFocusInsideModal();
+    }
+
+    public override void _Input(InputEvent @event)
     {
         if (!IsOpen || !Visible)
         {
             return;
         }
 
-        if (@event.IsActionPressed(GameSession.InputActions.Cancel) || @event.IsActionPressed("ui_cancel"))
+        if (GetViewport()?.GuiGetFocusOwner() is LineEdit or TextEdit)
         {
+            return;
+        }
+
+        if (IsDebugOverlayOpen())
+        {
+            return;
+        }
+
+        if (@event.IsEcho())
+        {
+            return;
+        }
+
+        if (@event.IsActionPressed(GameSession.InputActions.Cancel) ||
+            @event.IsActionPressed("ui_cancel") ||
+            @event is InputEventMouseButton { ButtonIndex: MouseButton.Right, Pressed: true })
+        {
+            Viewport? vp = GetViewport();
             ProceduralAudioEngine.Instance?.PlayUiCancel();
+            vp?.SetInputAsHandled();
             CloseModal();
-            GetViewport().SetInputAsHandled();
         }
     }
 
     /// <summary>
-    /// Opens the Aspect Loom Modal, populating all 3 Aspect slots + 5 Ally-Resonance Hybrids
-    /// live from <see cref="GameSession.Instance"/> and grabbing gamepad/keyboard focus.
+    /// Opens the Aspect Loom Modal, defaulting cleanly to the first unlocked valid Chassis
+    /// (never pre-selecting a locked Aspect or disabled Bond Hybrid), filtering Bond partners to
+    /// currently recruited living unmerged Front-Row companions, and grabbing focus.
     /// </summary>
     public void OpenModal(
         string? initialChassisId = null,
@@ -93,7 +148,24 @@ public partial class AspectLoomModalController : Control
     {
         BuildUi();
 
-        SelectedChassisId = !string.IsNullOrWhiteSpace(initialChassisId) ? initialChassisId : "chassis_whelp";
+        GameSession? session = GameSession.Instance;
+        GameState? game = session?.State;
+        BalanceDatabase? db = session?.Db;
+        CombatState? combat = session?.ActiveCombat;
+
+        string candidateChassis = !string.IsNullOrWhiteSpace(initialChassisId) ? initialChassisId : "chassis_whelp";
+        if (game is not null && db is not null)
+        {
+            bool chassisUnlocked = game.Party.UnlockedAspectIds.Contains(candidateChassis);
+            bool bondEligible = CanUseBondChassis(db, game, combat);
+            if (!chassisUnlocked ||
+                (string.Equals(candidateChassis, AspectLoomEngine.BondChassisId, StringComparison.Ordinal) && !bondEligible))
+            {
+                candidateChassis = FindFirstUnlockedChassis(game, bondEligible);
+            }
+        }
+
+        SelectedChassisId = candidateChassis;
         SelectedAffinityId = initialAffinityId ?? string.Empty;
         SelectedCatalystId = initialCatalystId ?? string.Empty;
         SelectedBondPartnerHeroId = !string.IsNullOrWhiteSpace(initialPartnerId)
@@ -102,21 +174,19 @@ public partial class AspectLoomModalController : Control
 
         Visible = true;
         IsOpen = true;
+        EmitSignal(SignalName.ModalOpened);
         RefreshPreview();
 
-        if (_firstFocusableButton is not null && GodotObject.IsInstanceValid(_firstFocusableButton))
+        if (!IsDebugOverlayOpen())
         {
-            _firstFocusableButton.GrabFocus();
-        }
-        else if (GodotObject.IsInstanceValid(_cancelButton))
-        {
-            _cancelButton.GrabFocus();
+            Button? initialTarget = FindFirstFocusableModalButton();
+            if (initialTarget is not null)
+            {
+                initialTarget.GrabFocus();
+            }
         }
     }
 
-    /// <summary>
-    /// Closes the Aspect Loom Modal and emits <see cref="SignalName.ModalClosed"/>.
-    /// </summary>
     public void CloseModal()
     {
         if (!IsOpen && !Visible)
@@ -130,7 +200,8 @@ public partial class AspectLoomModalController : Control
     }
 
     /// <summary>
-    /// Programmatically selects a 3-slot splice configuration and updates the live preview.
+    /// Programmatically selects a 3-slot splice configuration and updates the live preview
+    /// (preserves explicit selection even when invalid so validation errors can be inspected).
     /// </summary>
     public void SelectSplice(
         string chassisId,
@@ -151,8 +222,8 @@ public partial class AspectLoomModalController : Control
     }
 
     /// <summary>
-    /// Recomputes live <see cref="AspectLoomEngine.PreviewSplice"/> data, refreshes all slot buttons,
-    /// stat multiplier comparison, 64x64 Dragon preview sprite, skills, and disabled reasons.
+    /// Recomputes live <see cref="AspectLoomEngine.PreviewSplice"/> data and updates all pooled slot
+    /// selectors, stat comparison cells, 64x64 Dragon preview sprite, skills, and disabled reasons in place.
     /// </summary>
     public void RefreshPreview()
     {
@@ -175,7 +246,7 @@ public partial class AspectLoomModalController : Control
             ? SelectedBondPartnerHeroId
             : null;
 
-        RebuildSlotSelectors(db, game, combat, isBondSelected);
+        RefreshSlotSelectors(db, game, combat, isBondSelected);
 
         AspectSplicePreview preview = session.PreviewAspectSplice(
             SelectedChassisId,
@@ -185,7 +256,7 @@ public partial class AspectLoomModalController : Control
             combat);
         CurrentPreview = preview;
 
-        // 1. Live 64x64 Dragon Sprite Preview (scaled cleanly 2x with Nearest filter)
+        // 1. Live 64x64 Dragon Sprite Preview
         ImageTexture dragonTex = ProceduralSpriteFactory.GetDragonSprite(
             db,
             SelectedChassisId,
@@ -215,7 +286,7 @@ public partial class AspectLoomModalController : Control
         };
         _spriteFrame.AddThemeStyleboxOverride("panel", frameStyle);
 
-        // 2. Form Name & New Recipe discovery indicator
+        // 2. Form Name & Recipe Discovery Badge
         _formNameLabel.Text = preview.FormName;
         _formNameLabel.Modulate = auraColor.Lightened(0.20f);
         _recipeBadgeLabel.Text = preview.IsNewRecipeDiscovery
@@ -225,7 +296,7 @@ public partial class AspectLoomModalController : Control
             ? UiThemeFactory.AntiqueGoldBright
             : UiThemeFactory.TextMuted;
 
-        // 3. Exact AP Entry / Upkeep (12/18/25% & 5/8/10%) and Strain gain
+        // 3. AP Entry / Upkeep and Strain Cost
         AspectApCostRule apRule = db.GetApCostRule(preview.SlotCount);
         int entryPct = (int)Math.Round(apRule.EntryPct * 100.0);
         int upkeepPct = (int)Math.Round(apRule.UpkeepPct * 100.0);
@@ -237,46 +308,27 @@ public partial class AspectLoomModalController : Control
             $"Entry AP: {preview.EntryApCost} ({entryPct}% MaxAP)  •  Kael AP: {kaelCurrAp}/{kaelMaxAp}\n" +
             $"Turn Upkeep: {preview.TurnUpkeepAp} AP/rd ({upkeepPct}%)  •  Entry Strain: +{preview.EstimatedEntryStrainGain}%  •  Turn Strain: +{preview.EstimatedTurnStrainGain}%/rd";
 
-        // 4. Elemental Affinities & Special Catalyst Traits
+        // 4. Elemental Affinities & Catalyst Traits
         string resistStr = preview.ResolvedResistElement.HasValue ? $"{preview.ResolvedResistElement.Value} (0.5x)" : "None";
         string weakStr = preview.ResolvedWeakElement.HasValue ? $"{preview.ResolvedWeakElement.Value} (1.5x)" : "None";
         var traits = new List<string>();
-        if (preview.AutoPassesFeralCheck)
-        {
-            traits.Add("Anchor: Auto-Pass Feral Checks (80-99%)");
-        }
-
-        if (preview.EnablesTwoStepCatastrophe)
-        {
-            traits.Add("Ascend: 2-Step Tier-4 Catastrophe");
-        }
-
-        if (preview.BreathCoeffBonus > 0.001)
-        {
-            traits.Add($"Breath +{preview.BreathCoeffBonus:0.00}");
-        }
-
-        if (preview.CatalystBonusCrit > 0.001)
-        {
-            traits.Add($"Crit +{(int)Math.Round(preview.CatalystBonusCrit * 100)}%");
-        }
-
-        if (effectiveCatalyst == "catalyst_invert")
-        {
-            traits.Add("Invert: PWR<->DEF, INT<->MDEF & Element Flip");
-        }
+        if (preview.AutoPassesFeralCheck) traits.Add("Anchor: Auto-Pass Feral Checks (80–99%)");
+        if (preview.EnablesTwoStepCatastrophe) traits.Add("Ascend: 2-Step Tier-4 Catastrophe");
+        if (preview.BreathCoeffBonus > 0.001) traits.Add($"Breath +{preview.BreathCoeffBonus:0.00}");
+        if (preview.CatalystBonusCrit > 0.001) traits.Add($"Crit +{(int)Math.Round(preview.CatalystBonusCrit * 100)}%");
+        if (effectiveCatalyst == "catalyst_invert") traits.Add("Invert: PWR↔DEF, INT↔MDEF & Element Flip");
 
         string traitLine = traits.Count > 0 ? $"\nCatalyst Traits: {string.Join("  |  ", traits)}" : string.Empty;
         _elementSummaryLabel.Text =
             $"Breath Element: {preview.ResolvedElement}  •  Resist: {resistStr}  •  Weak: {weakStr}  •  Counter: {(int)Math.Round(preview.EffectiveCounterRate * 100)}%{traitLine}";
 
-        // 5. Stat Multiplier Comparison Table (HP / ATK / DEF / INT / MDEF / AGL)
-        RebuildStatsComparison(session, preview);
+        // 5. Stat Multiplier Comparison Table (pooled cells)
+        RefreshStatsComparison(session, preview);
 
-        // 6. Unlocked Dragon / Hybrid Skills
-        RebuildDragonSkillsList(db, preview);
+        // 6. Unlocked Dragon / Hybrid Skills (pooled cards)
+        RefreshDragonSkillsList(db, preview);
 
-        // 7. Validation Errors & Disabled Reasons
+        // 7. Validation Errors & Confirm Button
         bool hasErrors = !preview.IsValid && preview.ValidationErrors.Count > 0;
         _errorsPanel.Visible = hasErrors;
         if (hasErrors)
@@ -288,7 +340,132 @@ public partial class AspectLoomModalController : Control
         _confirmButton.Text = preview.IsValid
             ? $"Queue Splice: {preview.FormName} (-{preview.EntryApCost} AP)"
             : "Splice Unavailable (See Reasons Above)";
+
+        EnsureFocusInsideModal();
     }
+
+    public void EnsureFocusInsideModal()
+    {
+        if (!_uiBuilt || !IsOpen || !Visible || !IsVisibleInTree() || IsDebugOverlayOpen())
+        {
+            return;
+        }
+
+        Control? owner = GetViewport()?.GuiGetFocusOwner();
+        bool ownerValid = owner is not null &&
+                          GodotObject.IsInstanceValid(owner) &&
+                          !owner.IsQueuedForDeletion() &&
+                          owner.IsVisibleInTree() &&
+                          IsAncestorOf(owner) &&
+                          owner.FocusMode != FocusModeEnum.None &&
+                          (owner is not BaseButton ownerBtn || !ownerBtn.Disabled);
+        if (ownerValid)
+        {
+            return;
+        }
+
+        Button? target = FindFirstFocusableModalButton();
+        if (target is not null)
+        {
+            target.GrabFocus();
+        }
+    }
+
+    private bool IsDebugOverlayOpen()
+    {
+        if (!IsInsideTree())
+        {
+            return false;
+        }
+
+        if (GetTree()?.CurrentScene is MainController main)
+        {
+            if (main.DebugOverlay is not null &&
+                GodotObject.IsInstanceValid(main.DebugOverlay) &&
+                main.DebugOverlay.IsOpen)
+            {
+                return true;
+            }
+
+            if (main.ActiveOverlay is not null &&
+                GodotObject.IsInstanceValid(main.ActiveOverlay) &&
+                main.ActiveOverlay.IsOverlayOpen)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private Button? FindFirstFocusableModalButton()
+    {
+        if (IsButtonFocusable(_firstFocusableButton))
+        {
+            return _firstFocusableButton;
+        }
+
+        for (int i = 0; i < CanonicalChassisOrder.Length; i++)
+        {
+            if (_chassisButtons.TryGetValue(CanonicalChassisOrder[i], out Button? btn) && IsButtonFocusable(btn))
+            {
+                return btn;
+            }
+        }
+
+        if (GodotObject.IsInstanceValid(_partnerSection) && _partnerSection.Visible)
+        {
+            for (int i = 0; i < CanonicalPartnerOrder.Length; i++)
+            {
+                if (_partnerButtons.TryGetValue(CanonicalPartnerOrder[i], out Button? btn) && IsButtonFocusable(btn))
+                {
+                    return btn;
+                }
+            }
+        }
+
+        if (IsButtonFocusable(_noneAffinityButton))
+        {
+            return _noneAffinityButton;
+        }
+
+        for (int i = 0; i < CanonicalAffinityOrder.Length; i++)
+        {
+            if (_affinityButtons.TryGetValue(CanonicalAffinityOrder[i], out Button? btn) && IsButtonFocusable(btn))
+            {
+                return btn;
+            }
+        }
+
+        if (IsButtonFocusable(_noneCatalystButton))
+        {
+            return _noneCatalystButton;
+        }
+
+        for (int i = 0; i < CanonicalCatalystOrder.Length; i++)
+        {
+            if (_catalystButtons.TryGetValue(CanonicalCatalystOrder[i], out Button? btn) && IsButtonFocusable(btn))
+            {
+                return btn;
+            }
+        }
+
+        if (IsButtonFocusable(_confirmButton))
+        {
+            return _confirmButton;
+        }
+
+        return IsButtonFocusable(_cancelButton) ? _cancelButton : null;
+    }
+
+    private static bool IsButtonFocusable(Button? btn) =>
+        btn is not null &&
+        GodotObject.IsInstanceValid(btn) &&
+        !btn.IsQueuedForDeletion() &&
+        btn.Visible &&
+        btn.IsVisibleInTree() &&
+        !btn.Disabled &&
+        btn.FocusMode != FocusModeEnum.None;
 
     private void BuildUi()
     {
@@ -301,7 +478,6 @@ public partial class AspectLoomModalController : Control
         MouseFilter = MouseFilterEnum.Stop;
         SetAnchorsPreset(LayoutPreset.FullRect);
 
-        // Dimmed backdrop
         var backdrop = new ColorRect
         {
             Name = "Backdrop",
@@ -322,14 +498,11 @@ public partial class AspectLoomModalController : Control
         var modalPanel = new PanelContainer
         {
             Name = "LoomPanel",
-            CustomMinimumSize = new Vector2(1060.0f, 620.0f)
+            CustomMinimumSize = new Vector2(1080.0f, 624.0f)
         };
         center.AddChild(modalPanel);
 
-        var rootVBox = new VBoxContainer
-        {
-            Name = "RootVBox"
-        };
+        var rootVBox = new VBoxContainer { Name = "RootVBox" };
         rootVBox.AddThemeConstantOverride("separation", 8);
         modalPanel.AddChild(rootVBox);
 
@@ -350,224 +523,40 @@ public partial class AspectLoomModalController : Control
         {
             Text = "1-Slot: 12% AP  |  2-Slot: 18% AP  |  3-Slot: 25% AP  •  [Esc / B] Close"
         };
-        hintLbl.AddThemeFontSizeOverride("font_size", 13);
+        hintLbl.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
         hintLbl.Modulate = UiThemeFactory.TextMuted;
         headerRow.AddChild(hintLbl);
 
         rootVBox.AddChild(new HSeparator());
 
-        // Main Split Content (Left: 3 Slot Pickers, Right: Live Preview)
-        var bodySplit = new HBoxContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill
-        };
+        // Main Split Content
+        var bodySplit = new HBoxContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
         bodySplit.AddThemeConstantOverride("separation", 12);
         rootVBox.AddChild(bodySplit);
 
-        // Left Column: Slot 1 (Chassis + 5 Bond Hybrids), Slot 2 (Affinity), Slot 3 (Catalyst)
         var leftScroll = new ScrollContainer
         {
-            CustomMinimumSize = new Vector2(465.0f, 0.0f),
+            CustomMinimumSize = new Vector2(476.0f, 0.0f),
             SizeFlagsVertical = SizeFlags.ExpandFill,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
         };
         bodySplit.AddChild(leftScroll);
 
-        var leftCol = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
+        var leftCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         leftCol.AddThemeConstantOverride("separation", 8);
         leftScroll.AddChild(leftCol);
 
+        // Slot 1: Chassis (pre-allocated pooled buttons)
         leftCol.AddChild(CreateSectionHeader("SLOT 1 — CHASSIS (Required)", UiThemeFactory.AntiqueGoldBright));
         _chassisList = new VBoxContainer();
         _chassisList.AddThemeConstantOverride("separation", 4);
         leftCol.AddChild(_chassisList);
 
-        _partnerSection = new VBoxContainer { Visible = false };
-        _partnerSection.AddThemeConstantOverride("separation", 4);
-        _partnerSection.AddChild(CreateSectionHeader("BOND PARTNER — 5 ALLY-RESONANCE HYBRIDS", UiThemeFactory.DraconicAzure));
-        _partnerList = new VBoxContainer();
-        _partnerList.AddThemeConstantOverride("separation", 4);
-        _partnerSection.AddChild(_partnerList);
-        leftCol.AddChild(_partnerSection);
-
-        leftCol.AddChild(CreateSectionHeader("SLOT 2 — AFFINITY (Optional Element & Breath)", UiThemeFactory.StrainOverdrive));
-        _affinityList = new VBoxContainer();
-        _affinityList.AddThemeConstantOverride("separation", 4);
-        leftCol.AddChild(_affinityList);
-
-        leftCol.AddChild(CreateSectionHeader("SLOT 3 — CATALYST (Optional Splice Modifier)", UiThemeFactory.StrainOverburn));
-        _catalystList = new VBoxContainer();
-        _catalystList.AddThemeConstantOverride("separation", 4);
-        leftCol.AddChild(_catalystList);
-
-        bodySplit.AddChild(new VSeparator());
-
-        // Right Column: Live Sprite, Costs, Multipliers, Elements, Skills & Errors
-        var rightScroll = new ScrollContainer
+        for (int i = 0; i < CanonicalChassisOrder.Length; i++)
         {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
-        };
-        bodySplit.AddChild(rightScroll);
-
-        var rightCol = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        rightCol.AddThemeConstantOverride("separation", 8);
-        rightScroll.AddChild(rightCol);
-
-        // Top Sprite + Identity Row
-        var previewTop = new HBoxContainer();
-        previewTop.AddThemeConstantOverride("separation", 12);
-        rightCol.AddChild(previewTop);
-
-        _spriteFrame = new PanelContainer
-        {
-            CustomMinimumSize = new Vector2(146.0f, 146.0f)
-        };
-        previewTop.AddChild(_spriteFrame);
-
-        _dragonPreviewRect = new TextureRect
-        {
-            CustomMinimumSize = new Vector2(128.0f, 128.0f),
-            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
-        };
-        _spriteFrame.AddChild(_dragonPreviewRect);
-
-        var identityCol = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        identityCol.AddThemeConstantOverride("separation", 4);
-        previewTop.AddChild(identityCol);
-
-        _formNameLabel = new Label
-        {
-            Text = "Whelp Dragon",
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
-        };
-        _formNameLabel.AddThemeFontSizeOverride("font_size", 22);
-        identityCol.AddChild(_formNameLabel);
-
-        _recipeBadgeLabel = new Label();
-        _recipeBadgeLabel.AddThemeFontSizeOverride("font_size", 13);
-        identityCol.AddChild(_recipeBadgeLabel);
-
-        _costSummaryLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
-        };
-        _costSummaryLabel.AddThemeFontSizeOverride("font_size", 14);
-        identityCol.AddChild(_costSummaryLabel);
-
-        _elementSummaryLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
-        };
-        _elementSummaryLabel.AddThemeFontSizeOverride("font_size", 13);
-        _elementSummaryLabel.Modulate = UiThemeFactory.ParchmentLight;
-        identityCol.AddChild(_elementSummaryLabel);
-
-        // Stat Multiplier Comparison Table
-        rightCol.AddChild(CreateSectionHeader("STAT MULTIPLIERS & DRAGON PROJECTION (Human -> Dragon)", UiThemeFactory.AntiqueGold));
-        var statsPanel = new PanelContainer();
-        statsPanel.AddThemeStyleboxOverride("panel", CreateInsetStyle());
-        rightCol.AddChild(statsPanel);
-
-        _statsGrid = new GridContainer { Columns = 4 };
-        _statsGrid.AddThemeConstantOverride("h_separation", 16);
-        _statsGrid.AddThemeConstantOverride("v_separation", 4);
-        statsPanel.AddChild(_statsGrid);
-
-        // Unlocked Dragon Skills
-        rightCol.AddChild(CreateSectionHeader("UNLOCKED DRAGON / HYBRID ARTS", UiThemeFactory.DraconicAzure));
-        _skillsList = new VBoxContainer();
-        _skillsList.AddThemeConstantOverride("separation", 4);
-        rightCol.AddChild(_skillsList);
-
-        // Validation Errors Banner
-        _errorsPanel = new PanelContainer { Visible = false };
-        _errorsPanel.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.StrainFeral));
-        rightCol.AddChild(_errorsPanel);
-
-        _errorsLabel = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            Modulate = new Color("#FFD7D7")
-        };
-        _errorsLabel.AddThemeFontSizeOverride("font_size", 14);
-        _errorsPanel.AddChild(_errorsLabel);
-
-        rootVBox.AddChild(new HSeparator());
-
-        // Footer Buttons
-        var footerRow = new HBoxContainer();
-        footerRow.AddThemeConstantOverride("separation", 10);
-        rootVBox.AddChild(footerRow);
-
-        _cancelButton = new Button
-        {
-            Text = "Cancel [Esc]",
-            CustomMinimumSize = new Vector2(150.0f, 40.0f),
-            FocusMode = FocusModeEnum.All
-        };
-        _cancelButton.Pressed += () =>
-        {
-            ProceduralAudioEngine.Instance?.PlayUiCancel();
-            CloseModal();
-        };
-        footerRow.AddChild(_cancelButton);
-
-        var spacer = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        footerRow.AddChild(spacer);
-
-        _confirmButton = new Button
-        {
-            Text = "Confirm Splice & Queue Transform",
-            CustomMinimumSize = new Vector2(360.0f, 40.0f),
-            FocusMode = FocusModeEnum.All
-        };
-        _confirmButton.Pressed += OnConfirmPressed;
-        footerRow.AddChild(_confirmButton);
-
-        _uiBuilt = true;
-    }
-
-    private void RebuildSlotSelectors(BalanceDatabase db, GameState game, CombatState? combat, bool isBondSelected)
-    {
-        ClearContainer(_chassisList);
-        ClearContainer(_partnerList);
-        ClearContainer(_affinityList);
-        ClearContainer(_catalystList);
-        _firstFocusableButton = null;
-
-        // Slot 1: Chassis
-        foreach (string cid in CanonicalChassisOrder)
-        {
-            if (!db.Chassis.TryGetValue(cid, out ChassisDefinition? ch))
-            {
-                continue;
-            }
-
-            bool unlocked = game.Party.UnlockedAspectIds.Contains(ch.Id);
-            bool selected = string.Equals(SelectedChassisId, ch.Id, StringComparison.Ordinal);
-            string lockTag = unlocked ? string.Empty : " [LOCKED]";
-            string statsHint = ch.IsBondHybrid
-                ? "Merge w/ Front Partner"
-                : $"HP {ch.StatMults?.Hp:0.00}x  PWR {ch.StatMults?.Pwr:0.00}x  AGL {ch.StatMults?.Agl:0.00}x";
-
-            Button btn = CreateSelectableRowButton(
-                $"{(selected ? "▶ " : "")}{ch.Name}{lockTag}  —  {statsHint}",
-                selected,
-                unlocked ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.TextDisabled);
-            btn.TooltipText = ch.Description ?? ch.Name;
-            string capturedId = ch.Id;
+            string cid = CanonicalChassisOrder[i];
+            Button btn = CreatePooledSelectorButton($"BtnLoomChassis_{cid}");
+            string capturedId = cid;
             btn.Pressed += () =>
             {
                 ProceduralAudioEngine.Instance?.PlayUiMove();
@@ -580,77 +569,59 @@ public partial class AspectLoomModalController : Control
                 RefreshPreview();
             };
             _chassisList.AddChild(btn);
-            _firstFocusableButton ??= btn;
+            _chassisButtons[cid] = btn;
         }
 
-        // Bond Partner Picker (all 5 Ally-Resonance Hybrids)
-        _partnerSection.Visible = isBondSelected;
-        if (isBondSelected)
+        _chassisDiscoveryHint = CreateDiscoveryHintLabel();
+        leftCol.AddChild(_chassisDiscoveryHint);
+
+        // Bond Partner Section (pre-allocated pooled buttons — strictly filtered to recruited living Front-Row allies!)
+        _partnerSection = new VBoxContainer { Visible = false };
+        _partnerSection.AddThemeConstantOverride("separation", 4);
+        _partnerSection.AddChild(CreateSectionHeader("BOND PARTNER — FRONT-ROW ALLY RESONANCE", UiThemeFactory.DraconicAzure));
+        _partnerList = new VBoxContainer();
+        _partnerList.AddThemeConstantOverride("separation", 4);
+        _partnerSection.AddChild(_partnerList);
+
+        for (int i = 0; i < CanonicalPartnerOrder.Length; i++)
         {
-            foreach (string partnerHeroId in CanonicalPartnerOrder)
+            string pid = CanonicalPartnerOrder[i];
+            Button pBtn = CreatePooledSelectorButton($"BtnLoomPartner_{pid}");
+            string capturedPartner = pid;
+            pBtn.Pressed += () =>
             {
-                if (!db.AllyHybridsByPartnerHeroId.TryGetValue(partnerHeroId, out AllyHybridDefinition? hybrid))
-                {
-                    continue;
-                }
-
-                string heroName = db.Heroes.TryGetValue(partnerHeroId, out HeroDefinition? hDef) ? hDef.Name : partnerHeroId;
-                CombatantState? partnerState = combat is not null ? HeroStatCalculator.FindHeroCombatant(combat, partnerHeroId) : null;
-                bool inFrontAlive = partnerState is null || (partnerState.IsFrontRow && partnerState.IsAlive && !partnerState.IsMerged);
-                string statusTag = partnerState is null
-                    ? "Preview"
-                    : (!partnerState.IsAlive ? "KO'd" : (!partnerState.IsFrontRow ? "Back Row (Swap First)" : "Front Ready"));
-                int bondRank = game.Bonds.GetBondRank(partnerHeroId);
-                string rankTag = bondRank >= 2 ? $" • Rank {bondRank} (+0.05 All)" : $" • Rank {bondRank}";
-                bool selected = string.Equals(SelectedBondPartnerHeroId, partnerHeroId, StringComparison.Ordinal);
-
-                Button pBtn = CreateSelectableRowButton(
-                    $"{(selected ? "▶ " : "")}{heroName} -> {hybrid.Name} [{statusTag}{rankTag}]",
-                    selected,
-                    inFrontAlive ? UiThemeFactory.DraconicAzure : UiThemeFactory.StrainOverdrive);
-                pBtn.TooltipText = hybrid.Description ?? hybrid.Name;
-                string capturedPartner = partnerHeroId;
-                pBtn.Pressed += () =>
-                {
-                    ProceduralAudioEngine.Instance?.PlayUiMove();
-                    SelectedBondPartnerHeroId = capturedPartner;
-                    RefreshPreview();
-                };
-                _partnerList.AddChild(pBtn);
-            }
+                ProceduralAudioEngine.Instance?.PlayUiMove();
+                SelectedBondPartnerHeroId = capturedPartner;
+                RefreshPreview();
+            };
+            _partnerList.AddChild(pBtn);
+            _partnerButtons[pid] = pBtn;
         }
 
-        // Slot 2: Affinity (None + 4 Elements)
-        Button noneAffBtn = CreateSelectableRowButton(
-            $"{(string.IsNullOrEmpty(SelectedAffinityId) ? "▶ " : "")}(None — Base Chassis / Partner Element)",
-            string.IsNullOrEmpty(SelectedAffinityId),
-            UiThemeFactory.TextMuted);
-        noneAffBtn.Pressed += () =>
+        _partnerHintLabel = CreateDiscoveryHintLabel();
+        _partnerSection.AddChild(_partnerHintLabel);
+        leftCol.AddChild(_partnerSection);
+
+        // Slot 2: Affinity (pooled None + 4 Affinities)
+        leftCol.AddChild(CreateSectionHeader("SLOT 2 — AFFINITY (Optional Element & Breath)", UiThemeFactory.StrainOverdrive));
+        _affinityList = new VBoxContainer();
+        _affinityList.AddThemeConstantOverride("separation", 4);
+        leftCol.AddChild(_affinityList);
+
+        _noneAffinityButton = CreatePooledSelectorButton("BtnLoomAffinity_none");
+        _noneAffinityButton.Pressed += () =>
         {
             ProceduralAudioEngine.Instance?.PlayUiMove();
             SelectedAffinityId = string.Empty;
             RefreshPreview();
         };
-        _affinityList.AddChild(noneAffBtn);
+        _affinityList.AddChild(_noneAffinityButton);
 
-        foreach (string aid in CanonicalAffinityOrder)
+        for (int i = 0; i < CanonicalAffinityOrder.Length; i++)
         {
-            if (!db.Affinities.TryGetValue(aid, out AffinityDefinition? aff))
-            {
-                continue;
-            }
-
-            bool unlocked = game.Party.UnlockedAspectIds.Contains(aff.Id);
-            bool selected = string.Equals(SelectedAffinityId, aff.Id, StringComparison.Ordinal);
-            string lockTag = unlocked ? string.Empty : " [LOCKED]";
-            Color elemColor = unlocked ? UiThemeFactory.GetElementColor(aff.Element) : UiThemeFactory.TextDisabled;
-
-            Button btn = CreateSelectableRowButton(
-                $"{(selected ? "▶ " : "")}{aff.Name} [{aff.Element}]{lockTag}  •  Res:{aff.ResistElement} / Wk:{aff.WeakElement}",
-                selected,
-                elemColor);
-            btn.TooltipText = aff.Description ?? aff.Name;
-            string capturedId = aff.Id;
+            string aid = CanonicalAffinityOrder[i];
+            Button btn = CreatePooledSelectorButton($"BtnLoomAffinity_{aid}");
+            string capturedId = aid;
             btn.Pressed += () =>
             {
                 ProceduralAudioEngine.Instance?.PlayUiMove();
@@ -658,44 +629,32 @@ public partial class AspectLoomModalController : Control
                 RefreshPreview();
             };
             _affinityList.AddChild(btn);
+            _affinityButtons[aid] = btn;
         }
 
-        // Slot 3: Catalyst (None + 3 Catalysts)
-        Button noneCatBtn = CreateSelectableRowButton(
-            $"{(string.IsNullOrEmpty(SelectedCatalystId) ? "▶ " : "")}(None — Standard Strain & Stats)",
-            string.IsNullOrEmpty(SelectedCatalystId),
-            UiThemeFactory.TextMuted);
-        noneCatBtn.Pressed += () =>
+        _affinityDiscoveryHint = CreateDiscoveryHintLabel();
+        leftCol.AddChild(_affinityDiscoveryHint);
+
+        // Slot 3: Catalyst (pooled None + 3 Catalysts)
+        leftCol.AddChild(CreateSectionHeader("SLOT 3 — CATALYST (Optional Splice Modifier)", UiThemeFactory.StrainOverburn));
+        _catalystList = new VBoxContainer();
+        _catalystList.AddThemeConstantOverride("separation", 4);
+        leftCol.AddChild(_catalystList);
+
+        _noneCatalystButton = CreatePooledSelectorButton("BtnLoomCatalyst_none");
+        _noneCatalystButton.Pressed += () =>
         {
             ProceduralAudioEngine.Instance?.PlayUiMove();
             SelectedCatalystId = string.Empty;
             RefreshPreview();
         };
-        _catalystList.AddChild(noneCatBtn);
+        _catalystList.AddChild(_noneCatalystButton);
 
-        foreach (string catId in CanonicalCatalystOrder)
+        for (int i = 0; i < CanonicalCatalystOrder.Length; i++)
         {
-            if (!db.Catalysts.TryGetValue(catId, out CatalystDefinition? cat))
-            {
-                continue;
-            }
-
-            bool unlocked = game.Party.UnlockedAspectIds.Contains(cat.Id);
-            bool selected = string.Equals(SelectedCatalystId, cat.Id, StringComparison.Ordinal);
-            string lockTag = unlocked ? string.Empty : " [LOCKED]";
-            string summary = cat.InvertsElementAndStats
-                ? "Swap PWR<->DEF, INT<->MDEF & Flip Element (+15% Crit)"
-                : (cat.EnablesTwoStepCatastrophe
-                    ? "+0.15 All Stats, +0.08 Breath, 2-Step Catastrophe"
-                    : "Half Entry/Turn Strain & Auto-Pass Feral Checks");
-            Color catCol = unlocked ? ParseColor(cat.AuraHex, UiThemeFactory.StrainOverburn) : UiThemeFactory.TextDisabled;
-
-            Button btn = CreateSelectableRowButton(
-                $"{(selected ? "▶ " : "")}{cat.Name}{lockTag}  —  {summary}",
-                selected,
-                catCol);
-            btn.TooltipText = cat.Description ?? cat.Name;
-            string capturedId = cat.Id;
+            string catId = CanonicalCatalystOrder[i];
+            Button btn = CreatePooledSelectorButton($"BtnLoomCatalyst_{catId}");
+            string capturedId = catId;
             btn.Pressed += () =>
             {
                 ProceduralAudioEngine.Instance?.PlayUiMove();
@@ -703,57 +662,402 @@ public partial class AspectLoomModalController : Control
                 RefreshPreview();
             };
             _catalystList.AddChild(btn);
+            _catalystButtons[catId] = btn;
+        }
+
+        _catalystDiscoveryHint = CreateDiscoveryHintLabel();
+        leftCol.AddChild(_catalystDiscoveryHint);
+
+        bodySplit.AddChild(new VSeparator());
+
+        // Right Column: Live Preview
+        var rightScroll = new ScrollContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        bodySplit.AddChild(rightScroll);
+
+        var rightCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        rightCol.AddThemeConstantOverride("separation", 8);
+        rightScroll.AddChild(rightCol);
+
+        var previewTop = new HBoxContainer();
+        previewTop.AddThemeConstantOverride("separation", 12);
+        rightCol.AddChild(previewTop);
+
+        _spriteFrame = new PanelContainer { CustomMinimumSize = new Vector2(146.0f, 146.0f) };
+        previewTop.AddChild(_spriteFrame);
+
+        _dragonPreviewRect = new TextureRect
+        {
+            CustomMinimumSize = new Vector2(128.0f, 128.0f),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
+        };
+        _spriteFrame.AddChild(_dragonPreviewRect);
+
+        var identityCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        identityCol.AddThemeConstantOverride("separation", 4);
+        previewTop.AddChild(identityCol);
+
+        _formNameLabel = new Label
+        {
+            Text = "Whelp Dragon",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _formNameLabel.AddThemeFontSizeOverride("font_size", 22);
+        identityCol.AddChild(_formNameLabel);
+
+        _recipeBadgeLabel = new Label();
+        _recipeBadgeLabel.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
+        identityCol.AddChild(_recipeBadgeLabel);
+
+        _costSummaryLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        _costSummaryLabel.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
+        identityCol.AddChild(_costSummaryLabel);
+
+        _elementSummaryLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Modulate = UiThemeFactory.ParchmentLight
+        };
+        _elementSummaryLabel.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
+        identityCol.AddChild(_elementSummaryLabel);
+
+        rightCol.AddChild(CreateSectionHeader("STAT MULTIPLIERS & DRAGON PROJECTION (Human → Dragon)", UiThemeFactory.AntiqueGold));
+        var statsPanel = new PanelContainer();
+        statsPanel.AddThemeStyleboxOverride("panel", CreateInsetStyle());
+        rightCol.AddChild(statsPanel);
+
+        _statsGrid = new GridContainer { Columns = 4 };
+        _statsGrid.AddThemeConstantOverride("h_separation", 16);
+        _statsGrid.AddThemeConstantOverride("v_separation", 4);
+        statsPanel.AddChild(_statsGrid);
+
+        // Pre-allocate 7 rows x 4 columns of pooled stat labels
+        for (int r = 0; r < 7; r++)
+        {
+            for (int c = 0; c < 4; c++)
+            {
+                var cell = new Label { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                cell.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
+                _statsGrid.AddChild(cell);
+                _statCells[r, c] = cell;
+            }
+        }
+        SetStatCell(0, 0, "Stat", UiThemeFactory.AntiqueGoldBright);
+        SetStatCell(0, 1, "Human", UiThemeFactory.TextMuted);
+        SetStatCell(0, 2, "Mult", UiThemeFactory.DraconicAzure);
+        SetStatCell(0, 3, "Dragon", UiThemeFactory.ParchmentLight);
+
+        rightCol.AddChild(CreateSectionHeader("UNLOCKED DRAGON / HYBRID ARTS", UiThemeFactory.DraconicAzure));
+        _skillsList = new VBoxContainer();
+        _skillsList.AddThemeConstantOverride("separation", 4);
+        rightCol.AddChild(_skillsList);
+
+        _errorsPanel = new PanelContainer { Visible = false };
+        _errorsPanel.AddThemeStyleboxOverride("panel", UiThemeFactory.CreateBadgeStyle(UiThemeFactory.StrainFeral));
+        rightCol.AddChild(_errorsPanel);
+
+        _errorsLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Modulate = new Color("#FFD7D7")
+        };
+        _errorsLabel.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
+        _errorsPanel.AddChild(_errorsLabel);
+
+        rootVBox.AddChild(new HSeparator());
+
+        var footerRow = new HBoxContainer();
+        footerRow.AddThemeConstantOverride("separation", 10);
+        rootVBox.AddChild(footerRow);
+
+        _cancelButton = new Button
+        {
+            Text = "Cancel [Esc]",
+            CustomMinimumSize = new Vector2(150.0f, 40.0f),
+            FocusMode = FocusModeEnum.All
+        };
+        _cancelButton.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatPrimaryFontSize);
+        _cancelButton.Pressed += () =>
+        {
+            ProceduralAudioEngine.Instance?.PlayUiCancel();
+            CloseModal();
+        };
+        footerRow.AddChild(_cancelButton);
+
+        footerRow.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill });
+
+        _confirmButton = new Button
+        {
+            Text = "Confirm Splice & Queue Transform",
+            CustomMinimumSize = new Vector2(360.0f, 40.0f),
+            FocusMode = FocusModeEnum.All
+        };
+        _confirmButton.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatPrimaryFontSize);
+        _confirmButton.Pressed += OnConfirmPressed;
+        footerRow.AddChild(_confirmButton);
+
+        _uiBuilt = true;
+    }
+
+    private void RefreshSlotSelectors(BalanceDatabase db, GameState game, CombatState? combat, bool isBondSelected)
+    {
+        _firstFocusableButton = null;
+
+        int livingFrontCount = CountLivingUnmergedFrontHeroes(game, combat);
+        List<string> eligiblePartners = GetEligibleFrontBondPartners(db, game, combat);
+        bool bondUnlocked = game.Party.UnlockedAspectIds.Contains(AspectLoomEngine.BondChassisId);
+        bool bondCanBeSelected = bondUnlocked && livingFrontCount >= 2 && eligiblePartners.Count > 0;
+
+        // 1. Slot 1: Chassis (unlocked buttons only; locked chassis summarized cleanly)
+        int lockedChassisCount = 0;
+        for (int i = 0; i < CanonicalChassisOrder.Length; i++)
+        {
+            string cid = CanonicalChassisOrder[i];
+            if (!_chassisButtons.TryGetValue(cid, out Button? btn) || !db.Chassis.TryGetValue(cid, out ChassisDefinition? ch))
+            {
+                continue;
+            }
+
+            bool unlocked = game.Party.UnlockedAspectIds.Contains(ch.Id);
+            if (!unlocked)
+            {
+                lockedChassisCount++;
+                btn.Visible = false;
+                btn.FocusMode = FocusModeEnum.None;
+                continue;
+            }
+
+            bool selected = string.Equals(SelectedChassisId, ch.Id, StringComparison.Ordinal);
+            bool disabled = ch.IsBondHybrid && !bondCanBeSelected;
+            string statsHint = ch.IsBondHybrid
+                ? (disabled ? "Requires 2+ Living Front Heroes" : "Merge w/ Front Partner")
+                : $"HP {ch.StatMults?.Hp:0.00}x  PWR {ch.StatMults?.Pwr:0.00}x  AGL {ch.StatMults?.Agl:0.00}x";
+
+            btn.Visible = true;
+            btn.Disabled = disabled;
+            btn.FocusMode = disabled ? FocusModeEnum.None : FocusModeEnum.All;
+            btn.Text = $"{(selected ? "▶ " : "")}{ch.Name}  —  {statsHint}";
+            btn.TooltipText = disabled
+                ? "Requires Kael plus at least one living Front-Row companion to merge."
+                : (ch.Description ?? ch.Name);
+            ApplySelectorRowStyle(btn, selected, disabled ? UiThemeFactory.TextDisabled : UiThemeFactory.AntiqueGoldBright);
+
+            if (!disabled && _firstFocusableButton is null)
+            {
+                _firstFocusableButton = btn;
+            }
+        }
+
+        _chassisDiscoveryHint.Visible = lockedChassisCount > 0;
+        if (lockedChassisCount > 0)
+        {
+            _chassisDiscoveryHint.Text = $"Undiscovered Chassis ({lockedChassisCount}): Progress the story to unlock additional forms.";
+        }
+
+        // 2. Bond Partner Picker (strictly recruited living unmerged Front-Row companions!)
+        _partnerSection.Visible = isBondSelected;
+        if (isBondSelected)
+        {
+            var eligibleSet = new HashSet<string>(eligiblePartners, StringComparer.Ordinal);
+            for (int i = 0; i < CanonicalPartnerOrder.Length; i++)
+            {
+                string pid = CanonicalPartnerOrder[i];
+                if (!_partnerButtons.TryGetValue(pid, out Button? pBtn))
+                {
+                    continue;
+                }
+
+                if (!eligibleSet.Contains(pid) || !db.AllyHybridsByPartnerHeroId.TryGetValue(pid, out AllyHybridDefinition? hybrid))
+                {
+                    pBtn.Visible = false;
+                    pBtn.FocusMode = FocusModeEnum.None;
+                    continue;
+                }
+
+                string heroName = db.Heroes.TryGetValue(pid, out HeroDefinition? hDef) ? hDef.Name : pid;
+                int bondRank = game.Bonds.GetBondRank(pid);
+                string rankTag = bondRank >= 2 ? $" • Rank {bondRank} (+0.05 All)" : $" • Rank {bondRank}";
+                bool selected = string.Equals(SelectedBondPartnerHeroId, pid, StringComparison.Ordinal);
+
+                pBtn.Visible = true;
+                pBtn.Disabled = false;
+                pBtn.FocusMode = FocusModeEnum.All;
+                pBtn.Text = $"{(selected ? "▶ " : "")}{heroName} → {hybrid.Name} [Front Ready{rankTag}]";
+                pBtn.TooltipText = hybrid.Description ?? hybrid.Name;
+                ApplySelectorRowStyle(pBtn, selected, UiThemeFactory.DraconicAzure);
+            }
+
+            bool hasLivingBackCompanion = HasLivingBackRowCompanion(game, combat);
+            if (eligiblePartners.Count == 0)
+            {
+                _partnerHintLabel.Text = hasLivingBackCompanion
+                    ? "No companion in the Front Row. Swap a Back-Row ally forward to Bond-merge."
+                    : "Requires at least one living Front-Row companion to Bond-merge.";
+                _partnerHintLabel.Visible = true;
+            }
+            else if (game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes) && hasLivingBackCompanion)
+            {
+                _partnerHintLabel.Text = "Swap Back-Row allies into the Front Row to Bond-merge with them.";
+                _partnerHintLabel.Visible = true;
+            }
+            else
+            {
+                _partnerHintLabel.Visible = false;
+            }
+        }
+        else
+        {
+            foreach (Button pBtn in _partnerButtons.Values)
+            {
+                pBtn.Visible = false;
+                pBtn.FocusMode = FocusModeEnum.None;
+            }
+        }
+
+        // 3. Slot 2: Affinity (clean separation of unlocked vs discovery-gated)
+        int unlockedAffinities = 0;
+        int lockedAffinities = 0;
+        for (int i = 0; i < CanonicalAffinityOrder.Length; i++)
+        {
+            string aid = CanonicalAffinityOrder[i];
+            if (!_affinityButtons.TryGetValue(aid, out Button? btn) || !db.Affinities.TryGetValue(aid, out AffinityDefinition? aff))
+            {
+                continue;
+            }
+
+            bool unlocked = game.Party.UnlockedAspectIds.Contains(aff.Id);
+            if (!unlocked)
+            {
+                lockedAffinities++;
+                btn.Visible = false;
+                btn.FocusMode = FocusModeEnum.None;
+                continue;
+            }
+
+            unlockedAffinities++;
+            bool selected = string.Equals(SelectedAffinityId, aff.Id, StringComparison.Ordinal);
+            Color elemColor = UiThemeFactory.GetElementColor(aff.Element);
+
+            btn.Visible = true;
+            btn.Disabled = false;
+            btn.FocusMode = FocusModeEnum.All;
+            btn.Text = $"{(selected ? "▶ " : "")}{aff.Name} [{aff.Element}]  •  Res:{aff.ResistElement} / Wk:{aff.WeakElement}";
+            btn.TooltipText = aff.Description ?? aff.Name;
+            ApplySelectorRowStyle(btn, selected, elemColor);
+        }
+
+        _noneAffinityButton.Visible = unlockedAffinities > 0;
+        _noneAffinityButton.FocusMode = unlockedAffinities > 0 ? FocusModeEnum.All : FocusModeEnum.None;
+        if (unlockedAffinities > 0)
+        {
+            bool noneSelected = string.IsNullOrEmpty(SelectedAffinityId);
+            _noneAffinityButton.Text = $"{(noneSelected ? "▶ " : "")}(None — Base Chassis / Partner Element)";
+            ApplySelectorRowStyle(_noneAffinityButton, noneSelected, UiThemeFactory.TextMuted);
+        }
+
+        _affinityDiscoveryHint.Visible = lockedAffinities > 0;
+        if (lockedAffinities > 0)
+        {
+            _affinityDiscoveryHint.Text = unlockedAffinities == 0
+                ? $"Affinities (0/{CanonicalAffinityOrder.Length} unlocked): Discover elemental Affinities via Story Beats & Dragon Shrines."
+                : $"Undiscovered Affinities ({lockedAffinities}): Explore Dragon Shrines & Story Beats.";
+        }
+
+        // 4. Slot 3: Catalyst (hide empty (None) row when 0/3 unlocked, e.g. Stage 2!)
+        int unlockedCatalysts = 0;
+        int lockedCatalysts = 0;
+        for (int i = 0; i < CanonicalCatalystOrder.Length; i++)
+        {
+            string catId = CanonicalCatalystOrder[i];
+            if (!_catalystButtons.TryGetValue(catId, out Button? btn) || !db.Catalysts.TryGetValue(catId, out CatalystDefinition? cat))
+            {
+                continue;
+            }
+
+            bool unlocked = game.Party.UnlockedAspectIds.Contains(cat.Id);
+            if (!unlocked)
+            {
+                lockedCatalysts++;
+                btn.Visible = false;
+                btn.FocusMode = FocusModeEnum.None;
+                continue;
+            }
+
+            unlockedCatalysts++;
+            bool selected = string.Equals(SelectedCatalystId, cat.Id, StringComparison.Ordinal);
+            string summary = cat.InvertsElementAndStats
+                ? "Swap PWR↔DEF, INT↔MDEF & Flip Element (+15% Crit)"
+                : (cat.EnablesTwoStepCatastrophe
+                    ? "+0.15 All Stats, +0.08 Breath, 2-Step Catastrophe"
+                    : "Half Entry/Turn Strain & Auto-Pass Feral Checks");
+            Color catCol = ParseColor(cat.AuraHex, UiThemeFactory.StrainOverburn);
+
+            btn.Visible = true;
+            btn.Disabled = false;
+            btn.FocusMode = FocusModeEnum.All;
+            btn.Text = $"{(selected ? "▶ " : "")}{cat.Name}  —  {summary}";
+            btn.TooltipText = cat.Description ?? cat.Name;
+            ApplySelectorRowStyle(btn, selected, catCol);
+        }
+
+        _noneCatalystButton.Visible = unlockedCatalysts > 0;
+        _noneCatalystButton.FocusMode = unlockedCatalysts > 0 ? FocusModeEnum.All : FocusModeEnum.None;
+        if (unlockedCatalysts > 0)
+        {
+            bool noneSelected = string.IsNullOrEmpty(SelectedCatalystId);
+            _noneCatalystButton.Text = $"{(noneSelected ? "▶ " : "")}(None — Standard Strain & Stats)";
+            ApplySelectorRowStyle(_noneCatalystButton, noneSelected, UiThemeFactory.TextMuted);
+        }
+
+        _catalystDiscoveryHint.Visible = lockedCatalysts > 0;
+        if (lockedCatalysts > 0)
+        {
+            _catalystDiscoveryHint.Text = unlockedCatalysts == 0
+                ? $"Catalysts (0/{CanonicalCatalystOrder.Length} unlocked): Discover Catalysts as your party grows & at Shrines."
+                : $"Undiscovered Catalysts ({lockedCatalysts}): Explore Dragon Shrines & Story Beats.";
         }
     }
 
-    private void RebuildStatsComparison(GameSession session, AspectSplicePreview preview)
+    private void RefreshStatsComparison(GameSession session, AspectSplicePreview preview)
     {
-        ClearContainer(_statsGrid);
-
-        AddGridCell("Stat", UiThemeFactory.AntiqueGoldBright, 13);
-        AddGridCell("Human", UiThemeFactory.TextMuted, 13);
-        AddGridCell("Mult", UiThemeFactory.DraconicAzure, 13);
-        AddGridCell("Dragon", UiThemeFactory.ParchmentLight, 13);
-
         HeroCombatStatSnapshot humanSnap = session.GetHeroCombatSnapshot(HeroStatCalculator.KaelHeroId);
         DragonStatMultipliers m = preview.ResolvedMultipliers;
 
-        AddStatRow("HP", preview.HumanEffectiveMaxHp, m.Hp, preview.DragonMaxHp);
-        AddStatRow("ATK (PWR)", (int)Math.Round(humanSnap.EffectivePwr), m.Pwr, preview.EffectiveStats.Pwr);
-        AddStatRow("DEF", (int)Math.Round(humanSnap.EffectiveDef), m.Def, preview.EffectiveStats.Def);
-        AddStatRow("INT", (int)Math.Round(humanSnap.EffectiveInt), m.Int, preview.EffectiveStats.Int);
-        AddStatRow("MDEF", (int)Math.Round(humanSnap.EffectiveMdef), m.Mdef, preview.EffectiveStats.Mdef);
-        AddStatRow("AGL", humanSnap.EffectiveAgl, m.Agl, preview.EffectiveAgl);
+        SetStatRow(1, "HP", preview.HumanEffectiveMaxHp, m.Hp, preview.DragonMaxHp);
+        SetStatRow(2, "ATK (PWR)", (int)Math.Round(humanSnap.EffectivePwr), m.Pwr, preview.EffectiveStats.Pwr);
+        SetStatRow(3, "DEF", (int)Math.Round(humanSnap.EffectiveDef), m.Def, preview.EffectiveStats.Def);
+        SetStatRow(4, "INT", (int)Math.Round(humanSnap.EffectiveInt), m.Int, preview.EffectiveStats.Int);
+        SetStatRow(5, "MDEF", (int)Math.Round(humanSnap.EffectiveMdef), m.Mdef, preview.EffectiveStats.Mdef);
+        SetStatRow(6, "AGL", humanSnap.EffectiveAgl, m.Agl, preview.EffectiveAgl);
     }
 
-    private void AddStatRow(string label, int humanVal, double mult, int dragonVal)
+    private void SetStatRow(int row, string label, int humanVal, double mult, int dragonVal)
     {
-        AddGridCell(label, UiThemeFactory.TextLight, 13);
-        AddGridCell(humanVal.ToString(), UiThemeFactory.TextMuted, 13);
+        SetStatCell(row, 0, label, UiThemeFactory.TextLight);
+        SetStatCell(row, 1, humanVal.ToString(), UiThemeFactory.TextMuted);
         Color multCol = mult > 1.001
             ? UiThemeFactory.HpGreen
             : (mult < 0.999 ? UiThemeFactory.StrainFeral : UiThemeFactory.TextLight);
-        AddGridCell($"{mult:0.00}x", multCol, 13);
+        SetStatCell(row, 2, $"{mult:0.00}x", multCol);
         Color finalCol = dragonVal >= humanVal ? UiThemeFactory.AntiqueGoldBright : UiThemeFactory.StrainOverdrive;
-        AddGridCell(dragonVal.ToString(), finalCol, 13);
+        SetStatCell(row, 3, dragonVal.ToString(), finalCol);
     }
 
-    private void AddGridCell(string text, Color color, int fontSize)
+    private void SetStatCell(int row, int col, string text, Color color)
     {
-        var lbl = new Label
-        {
-            Text = text,
-            Modulate = color,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        lbl.AddThemeFontSizeOverride("font_size", fontSize);
-        _statsGrid.AddChild(lbl);
+        Label lbl = _statCells[row, col];
+        lbl.Text = text;
+        lbl.Modulate = color;
     }
 
-    private void RebuildDragonSkillsList(BalanceDatabase db, AspectSplicePreview preview)
+    private void RefreshDragonSkillsList(BalanceDatabase db, AspectSplicePreview preview)
     {
-        ClearContainer(_skillsList);
-
+        int shown = 0;
         for (int i = 0; i < preview.AvailableSkillIds.Count; i++)
         {
             string skillId = preview.AvailableSkillIds[i];
@@ -761,6 +1065,14 @@ public partial class AspectLoomModalController : Control
             {
                 continue;
             }
+
+            while (_skillCards.Count <= shown)
+            {
+                _skillCards.Add(CreatePooledSkillCard());
+            }
+
+            PooledSkillCard entry = _skillCards[shown];
+            shown++;
 
             string elemText = string.Equals(skill.Id, AspectLoomEngine.BaseDragonBreathSkillId, StringComparison.Ordinal)
                 ? preview.ResolvedElement.ToString()
@@ -774,34 +1086,44 @@ public partial class AspectLoomModalController : Control
             string pierceTag = skill.PiercesFlatBarrier ? " • PIERCE" : string.Empty;
             string strainText = skill.StrainGain > 0 ? $" • +{skill.StrainGain}% Strain" : string.Empty;
 
-            var card = new PanelContainer();
-            card.AddThemeStyleboxOverride("panel", CreateInsetStyle());
-            var row = new VBoxContainer();
-            card.AddChild(row);
-
-            var title = new Label
-            {
-                Text = $"{skill.Name}  [{elemText}]  •  {metricText}{strainText}{pierceTag}",
-                Modulate = UiThemeFactory.AntiqueGoldBright,
-                AutowrapMode = TextServer.AutowrapMode.WordSmart
-            };
-            title.AddThemeFontSizeOverride("font_size", 13);
-            row.AddChild(title);
-
-            if (!string.IsNullOrWhiteSpace(skill.Description))
-            {
-                var desc = new Label
-                {
-                    Text = skill.Description,
-                    Modulate = UiThemeFactory.TextMuted,
-                    AutowrapMode = TextServer.AutowrapMode.WordSmart
-                };
-                desc.AddThemeFontSizeOverride("font_size", 12);
-                row.AddChild(desc);
-            }
-
-            _skillsList.AddChild(card);
+            entry.TitleLabel.Text = $"{skill.Name}  [{elemText}]  •  {metricText}{strainText}{pierceTag}";
+            entry.DescLabel.Text = skill.Description ?? string.Empty;
+            entry.DescLabel.Visible = !string.IsNullOrWhiteSpace(skill.Description);
+            entry.Card.Visible = true;
         }
+
+        for (int i = shown; i < _skillCards.Count; i++)
+        {
+            _skillCards[i].Card.Visible = false;
+        }
+    }
+
+    private PooledSkillCard CreatePooledSkillCard()
+    {
+        var card = new PanelContainer { Visible = false };
+        card.AddThemeStyleboxOverride("panel", CreateInsetStyle());
+        var row = new VBoxContainer();
+        row.AddThemeConstantOverride("separation", 2);
+        card.AddChild(row);
+
+        var title = new Label
+        {
+            Modulate = UiThemeFactory.AntiqueGoldBright,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        title.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
+        row.AddChild(title);
+
+        var desc = new Label
+        {
+            Modulate = UiThemeFactory.TextMuted,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        desc.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatTagFontSize);
+        row.AddChild(desc);
+
+        _skillsList.AddChild(card);
+        return new PooledSkillCard { Card = card, TitleLabel = title, DescLabel = desc };
     }
 
     private void OnConfirmPressed()
@@ -823,41 +1145,180 @@ public partial class AspectLoomModalController : Control
         EmitSignal(SignalName.SpliceConfirmed, ch, aff, cat, partner);
     }
 
+    // =========================================================================
+    // Strict Bond Partner & Living-Front Filtering Helpers (F15)
+    // =========================================================================
+
     private string FindDefaultFrontBondPartner()
     {
-        CombatState? combat = GameSession.Instance?.ActiveCombat;
+        GameSession? session = GameSession.Instance;
+        if (session is null || !session.IsInitialized)
+        {
+            return string.Empty;
+        }
+
+        List<string> eligible = GetEligibleFrontBondPartners(session.Db, session.State, session.ActiveCombat);
+        return eligible.Count > 0 ? eligible[0] : string.Empty;
+    }
+
+    private static bool CanUseBondChassis(BalanceDatabase db, GameState game, CombatState? combat) =>
+        game.Party.UnlockedAspectIds.Contains(AspectLoomEngine.BondChassisId) &&
+        CountLivingUnmergedFrontHeroes(game, combat) >= 2 &&
+        GetEligibleFrontBondPartners(db, game, combat).Count > 0;
+
+    private static string FindFirstUnlockedChassis(GameState game, bool allowBond)
+    {
+        for (int i = 0; i < CanonicalChassisOrder.Length; i++)
+        {
+            string cid = CanonicalChassisOrder[i];
+            if (!game.Party.UnlockedAspectIds.Contains(cid))
+            {
+                continue;
+            }
+
+            if (string.Equals(cid, AspectLoomEngine.BondChassisId, StringComparison.Ordinal) && !allowBond)
+            {
+                continue;
+            }
+
+            return cid;
+        }
+
+        return "chassis_whelp";
+    }
+
+    private static int CountLivingUnmergedFrontHeroes(GameState game, CombatState? combat)
+    {
+        int count = 0;
         if (combat is not null)
         {
             for (int slot = 0; slot < 3; slot++)
             {
-                CombatantState? hero = Dracokith.Core.Combat.FormationRules.GetHeroAtSlot(combat, slot);
-                if (hero is not null &&
-                    hero.IsAlive &&
-                    !hero.IsMerged &&
-                    !string.Equals(hero.DefinitionId, HeroStatCalculator.KaelHeroId, StringComparison.Ordinal))
+                CombatantState? h = FormationRules.GetHeroAtSlot(combat, slot);
+                if (h is not null && h.IsAlive && !h.IsMerged)
                 {
-                    return hero.DefinitionId;
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        game.Party.EnsureSlotArraysNormalized();
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int idx = game.Party.FrontIndices[slot];
+            if (idx >= 0 && idx < game.Party.Heroes.Count && game.Party.Heroes[idx].CurrentHp > 0)
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static List<string> GetEligibleFrontBondPartners(BalanceDatabase db, GameState game, CombatState? combat)
+    {
+        var eligible = new List<string>(2);
+        if (combat is not null)
+        {
+            for (int slot = 0; slot < 3; slot++)
+            {
+                CombatantState? h = FormationRules.GetHeroAtSlot(combat, slot);
+                if (h is null || !h.IsAlive || h.IsMerged || !h.IsFrontRow)
+                {
+                    continue;
+                }
+
+                if (string.Equals(h.DefinitionId, HeroStatCalculator.KaelHeroId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (game.Party.HasHero(h.DefinitionId) && db.AllyHybridsByPartnerHeroId.ContainsKey(h.DefinitionId))
+                {
+                    eligible.Add(h.DefinitionId);
+                }
+            }
+            return eligible;
+        }
+
+        game.Party.EnsureSlotArraysNormalized();
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int idx = game.Party.FrontIndices[slot];
+            if (idx < 0 || idx >= game.Party.Heroes.Count)
+            {
+                continue;
+            }
+
+            HeroRuntimeState h = game.Party.Heroes[idx];
+            if (h.CurrentHp <= 0 || string.Equals(h.HeroId, HeroStatCalculator.KaelHeroId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (db.AllyHybridsByPartnerHeroId.ContainsKey(h.HeroId))
+            {
+                eligible.Add(h.HeroId);
+            }
+        }
+        return eligible;
+    }
+
+    private static bool HasLivingBackRowCompanion(GameState game, CombatState? combat)
+    {
+        if (combat is not null)
+        {
+            for (int slot = 3; slot <= 5; slot++)
+            {
+                CombatantState? h = FormationRules.GetHeroAtSlot(combat, slot);
+                if (h is not null && h.IsAlive && !h.IsMerged &&
+                    !string.Equals(h.DefinitionId, HeroStatCalculator.KaelHeroId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        game.Party.EnsureSlotArraysNormalized();
+        for (int i = 0; i < 3; i++)
+        {
+            int idx = game.Party.BackIndices[i];
+            if (idx >= 0 && idx < game.Party.Heroes.Count)
+            {
+                HeroRuntimeState h = game.Party.Heroes[idx];
+                if (h.CurrentHp > 0 && !string.Equals(h.HeroId, HeroStatCalculator.KaelHeroId, StringComparison.Ordinal))
+                {
+                    return true;
                 }
             }
         }
-
-        return CanonicalPartnerOrder[0];
+        return false;
     }
 
-    private static Button CreateSelectableRowButton(string text, bool isSelected, Color accent)
+    // =========================================================================
+    // Styling Helpers (14px+ Readable Typography)
+    // =========================================================================
+
+    private static Button CreatePooledSelectorButton(string name)
     {
         var btn = new Button
         {
-            Text = text,
+            Name = name,
             Alignment = HorizontalAlignment.Left,
             ClipText = false,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             FocusMode = FocusModeEnum.All,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0.0f, 34.0f)
+            CustomMinimumSize = new Vector2(0.0f, 36.0f),
+            Visible = false
         };
-        btn.AddThemeFontSizeOverride("font_size", 13);
+        btn.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
+        return btn;
+    }
 
+    private static void ApplySelectorRowStyle(Button btn, bool isSelected, Color accent)
+    {
         if (isSelected)
         {
             var selBox = new StyleBoxFlat
@@ -883,10 +1344,10 @@ public partial class AspectLoomModalController : Control
         }
         else
         {
+            btn.RemoveThemeStyleboxOverride("normal");
+            btn.RemoveThemeStyleboxOverride("hover");
             btn.AddThemeColorOverride("font_color", accent);
         }
-
-        return btn;
     }
 
     private static Label CreateSectionHeader(string text, Color color)
@@ -896,7 +1357,19 @@ public partial class AspectLoomModalController : Control
             Text = text,
             Modulate = color
         };
-        lbl.AddThemeFontSizeOverride("font_size", 13);
+        lbl.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatBodyFontSize);
+        return lbl;
+    }
+
+    private static Label CreateDiscoveryHintLabel()
+    {
+        var lbl = new Label
+        {
+            Modulate = UiThemeFactory.TextMuted,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Visible = false
+        };
+        lbl.AddThemeFontSizeOverride("font_size", UiThemeFactory.CombatTagFontSize);
         return lbl;
     }
 
@@ -932,25 +1405,6 @@ public partial class AspectLoomModalController : Control
         catch
         {
             return fallback;
-        }
-    }
-
-    private static void ClearContainer(Node container)
-    {
-        for (int i = container.GetChildCount() - 1; i >= 0; i--)
-        {
-            Node child = container.GetChild(i);
-            if (child.IsQueuedForDeletion())
-            {
-                continue;
-            }
-
-            if (child is CanvasItem ci)
-            {
-                ci.Visible = false;
-            }
-
-            child.QueueFree();
         }
     }
 }

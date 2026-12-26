@@ -52,7 +52,13 @@ public sealed class PlaytestDebugService
         string zoneId,
         Vec3? position = null)
     {
-        return MicroContinentEngine.TravelToZone(game, db, zoneId, viaFastTravelMap: true, arrivalPosition: position);
+        return MicroContinentEngine.TravelToZone(
+            game,
+            db,
+            zoneId,
+            viaFastTravelMap: true,
+            arrivalPosition: position,
+            bypassProgressionGate: true);
     }
 
     /// <summary>
@@ -74,7 +80,8 @@ public sealed class PlaytestDebugService
                 db,
                 landmark.ZoneId,
                 viaFastTravelMap: true,
-                arrivalPosition: positionOverride ?? landmark.Position);
+                arrivalPosition: positionOverride ?? landmark.Position,
+                bypassProgressionGate: true);
         }
 
         if (db.Zones.ContainsKey(zoneOrLandmarkId))
@@ -84,7 +91,8 @@ public sealed class PlaytestDebugService
                 db,
                 zoneOrLandmarkId,
                 viaFastTravelMap: true,
-                arrivalPosition: positionOverride ?? Vec3.Zero);
+                arrivalPosition: positionOverride ?? Vec3.Zero,
+                bypassProgressionGate: true);
         }
 
         foreach (ZoneDefinition zone in db.Zones.Values)
@@ -96,7 +104,8 @@ public sealed class PlaytestDebugService
                     db,
                     zone.Id,
                     viaFastTravelMap: true,
-                    arrivalPosition: positionOverride ?? Vec3.Zero);
+                    arrivalPosition: positionOverride ?? Vec3.Zero,
+                    bypassProgressionGate: true);
             }
         }
 
@@ -251,12 +260,20 @@ public sealed class PlaytestDebugService
 
         foreach (string reagentId in db.Reagents.Keys)
         {
-            game.Party.AddItem(reagentId, qty);
+            int missing = qty - game.Party.GetItemCount(reagentId);
+            if (missing > 0)
+            {
+                game.Party.AddItem(reagentId, missing);
+            }
         }
 
         foreach (string fishId in db.FishSpecies.Keys)
         {
-            game.Party.AddItem(fishId, qty);
+            int missing = qty - game.Party.GetItemCount(fishId);
+            if (missing > 0)
+            {
+                game.Party.AddItem(fishId, missing);
+            }
         }
 
         foreach (string lureId in db.FishingLures.Keys)
@@ -360,7 +377,7 @@ public sealed class PlaytestDebugService
 
         foreach (HeroDefinition hero in db.Heroes.Values)
         {
-            if (!hero.Romanceable && !hero.BroBond)
+            if (!game.Party.HasHero(hero.Id) || (!hero.Romanceable && !hero.BroBond))
             {
                 continue;
             }
@@ -375,11 +392,79 @@ public sealed class PlaytestDebugService
     }
 
     /// <summary>
-    /// Convenience one-click unlock of all Aspects, Mentors, Codex Skills, Meals/Fishing supplies,
-    /// and max-tier Haven plots.
+    /// Idempotently recruits any missing playable heroes in canonical <c>StartingSlot</c> order.
+    /// Returns the number of newly recruited heroes.
+    /// </summary>
+    public static int RecruitAllHeroes(GameState game, BalanceDatabase db)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(db);
+
+        int recruited = 0;
+        List<HeroDefinition> orderedHeroes = db.Heroes.Values
+            .OrderBy(h => h.StartingSlot)
+            .ThenBy(h => h.Id, StringComparer.Ordinal)
+            .ToList();
+
+        for (int i = 0; i < orderedHeroes.Count; i++)
+        {
+            HeroRecruitResult result = StoryProgressionEngine.RecruitHero(game, db, orderedHeroes[i].Id);
+            if (result.Success && !result.AlreadyRecruited)
+            {
+                recruited++;
+            }
+        }
+
+        return recruited;
+    }
+
+    /// <summary>
+    /// Idempotently unlocks all 13 canonical progression feature flags and all world zones.
+    /// Returns the number of newly unlocked feature flags.
+    /// </summary>
+    public static int UnlockAllFeatures(GameState game, BalanceDatabase db)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(db);
+
+        int unlocked = 0;
+        for (int i = 0; i < CanonicalFeatureFlags.AllList.Count; i++)
+        {
+            if (game.Progression.UnlockedFeatureFlags.Add(CanonicalFeatureFlags.AllList[i]))
+            {
+                unlocked++;
+            }
+        }
+
+        foreach (string zoneId in db.Zones.Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            game.Progression.UnlockedZoneIds.Add(zoneId);
+        }
+
+        return unlocked;
+    }
+
+    /// <summary>
+    /// Idempotently advances campaign progression to <paramref name="targetStageIndex"/> [0..5]
+    /// and returns the resulting <see cref="ProgressionState.CurrentStoryStage"/>.
+    /// </summary>
+    public static int AdvanceToStoryStage(GameState game, BalanceDatabase db, int targetStageIndex)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(db);
+
+        StoryProgressionEngine.AdvanceToStoryStage(game, db, targetStageIndex);
+        return game.Progression.CurrentStoryStage;
+    }
+
+    /// <summary>
+    /// Convenience one-click idempotent unlock of full campaign progression (all 6 heroes, beats, features, zones),
+    /// plus all Aspects, Mentors, Codex Skills, Meals/Fishing supplies, and max-tier Haven plots.
+    /// Preserves <see cref="GameState.Zenny"/> and <see cref="HavenState.TotalBattleTicks"/>.
     /// </summary>
     public static void UnlockAllVerticalSliceContent(GameState game, BalanceDatabase db)
     {
+        StoryProgressionEngine.UnlockAllCampaignProgression(game, db);
         UnlockAllAspects(game, db);
         UnlockAllMentors(game, db);
         UnlockAllCodexSkills(game, db);

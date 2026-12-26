@@ -268,6 +268,30 @@ public enum TelemetryEventType
 }
 
 /// <summary>
+/// Selects between the organic 6-stage <see cref="StoryCampaign"/> loop (Stage 0 Solo Kael -> 6 heroes)
+/// and the immediate 6-hero <see cref="VerticalSliceSandbox"/> preset.
+/// </summary>
+public enum GameStartMode
+{
+    StoryCampaign,
+    VerticalSliceSandbox
+}
+
+/// <summary>
+/// Authoritative trigger types that evaluate pending <see cref="StoryBeatDefinition"/> beats in <c>world_slice.json</c>.
+/// </summary>
+public enum StoryBeatTriggerType
+{
+    Manual,
+    OnZoneEnter,
+    OnPackDefeated,
+    OnObstacleCleared,
+    OnInteractLandmark,
+    OnCampRest,
+    OnShrineLooted
+}
+
+/// <summary>
 /// Exact canonical <c>snake_case</c> JSON converter for <see cref="StatusId"/> (preserving
 /// numeric suffixes such as <c>buff_ward_100</c>, <c>buff_barrier_50</c>, and <c>buff_barrier_35</c>).
 /// </summary>

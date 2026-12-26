@@ -693,6 +693,23 @@ public partial class GameSession : Node
 
     private CombatState BuildNonMutatingPreviewCombatState()
     {
+        int[] frontCopy = [PartyState.EmptySlot, PartyState.EmptySlot, PartyState.EmptySlot];
+        int[] backCopy = [PartyState.EmptySlot, PartyState.EmptySlot, PartyState.EmptySlot];
+
+        int frontLen = Math.Min(PartyState.SlotsPerRow, State.Party.FrontIndices.Length);
+        for (int s = 0; s < frontLen; s++)
+        {
+            int idx = State.Party.FrontIndices[s];
+            frontCopy[s] = idx >= 0 && idx < State.Party.Heroes.Count ? idx : PartyState.EmptySlot;
+        }
+
+        int backLen = Math.Min(PartyState.SlotsPerRow, State.Party.BackIndices.Length);
+        for (int b = 0; b < backLen; b++)
+        {
+            int idx = State.Party.BackIndices[b];
+            backCopy[b] = idx >= 0 && idx < State.Party.Heroes.Count ? idx : PartyState.EmptySlot;
+        }
+
         var preview = new CombatState
         {
             EncounterPackId = "preview",
@@ -700,20 +717,31 @@ public partial class GameSession : Node
             DifficultyPreset = State.DifficultyPreset,
             ActiveFormation = State.Party.ActiveFormation,
             ActiveMealId = State.Party.ActiveMealId,
-            FrontIndices = [.. State.Party.FrontIndices],
-            BackIndices = [.. State.Party.BackIndices],
-            ActiveStrain = State.Party.DelveLingeringStrain
+            FrontIndices = frontCopy,
+            BackIndices = backCopy,
+            ActiveStrain = State.Party.DelveLingeringStrain,
+            AllowReserveLanes = State.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes),
+            AllowElementalCombos = State.Progression.HasFeature(CanonicalFeatureFlags.ElementalCombos),
+            AllowKithResonance = State.Progression.HasFeature(CanonicalFeatureFlags.KithResonance)
         };
 
         var slotByPartyIdx = new Dictionary<int, int>();
         for (int s = 0; s < preview.FrontIndices.Length; s++)
         {
-            slotByPartyIdx[preview.FrontIndices[s]] = s;
+            int partyIdx = preview.FrontIndices[s];
+            if (partyIdx >= 0 && partyIdx < State.Party.Heroes.Count)
+            {
+                slotByPartyIdx[partyIdx] = s;
+            }
         }
 
         for (int b = 0; b < preview.BackIndices.Length; b++)
         {
-            slotByPartyIdx[preview.BackIndices[b]] = b + 3;
+            int partyIdx = preview.BackIndices[b];
+            if (partyIdx >= 0 && partyIdx < State.Party.Heroes.Count)
+            {
+                slotByPartyIdx[partyIdx] = b + 3;
+            }
         }
 
         for (int i = 0; i < State.Party.Heroes.Count; i++)

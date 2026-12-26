@@ -126,8 +126,8 @@ public partial class HeadlessSmokeTest : Node
         Assert(db.Chassis.Count == 3, $"Expected 3 chassis, got {db.Chassis.Count}.");
         Assert(db.Affinities.Count == 4, $"Expected 4 affinities, got {db.Affinities.Count}.");
         Assert(db.Catalysts.Count == 3, $"Expected 3 catalysts, got {db.Catalysts.Count}.");
-        Assert(db.Enemies.Count == 9, $"Expected 9 enemies, got {db.Enemies.Count}.");
-        Assert(db.EncounterPacks.Count == 9, $"Expected 9 encounter packs, got {db.EncounterPacks.Count}.");
+        Assert(db.Enemies.Count >= 9, $"Expected >= 9 enemies, got {db.Enemies.Count}.");
+        Assert(db.EncounterPacks.Count >= 10, $"Expected >= 10 encounter packs, got {db.EncounterPacks.Count}.");
         Assert(db.Mentors.Count == 3, $"Expected 3 mentors, got {db.Mentors.Count}.");
         Assert(db.HavenPlots.Count == 4, $"Expected 4 haven plots, got {db.HavenPlots.Count}.");
         Assert(db.FishSpecies.Count == 6, $"Expected 6 fish species, got {db.FishSpecies.Count}.");

@@ -588,5 +588,280 @@
       "zone_id": "zone_frontier_haven",
       "hub_id": "plot_respec_shrine"
     }
+  ],
+  "story_beats": [
+    {
+      "id": "beat_00_valley_arrival",
+      "stage_index": 0,
+      "title": "Sunlit Trail into Alderbrook Vale",
+      "zone_id": "zone_pastoral_valley",
+      "trigger_type": "on_zone_enter",
+      "trigger_target_id": "zone_pastoral_valley",
+      "prerequisite_beat_ids": [],
+      "recruit_hero_id": null,
+      "unlocks_feature_flags": [
+        "feature_basic_combat",
+        "feature_hero_skills"
+      ],
+      "unlocks_zone_ids": [
+        "zone_pastoral_valley"
+      ],
+      "unlocks_aspect_ids": [],
+      "unlocks_mentor_ids": [],
+      "next_objective_text": "Follow Alderbrook Ridge east past the thorn-choked trail and help Torin fend off the valley scout.",
+      "mechanic_spotlight_title": "Dragon-Kin Basics — Attack, Skills & Guard",
+      "mechanic_spotlight_body": "Kael begins solo at Level 10 with his Dracokith Saber. Use Attack for free strikes, Ember Cut (Fire) to exploit Briar Tusk's Fire weakness, Azure Crescent for heavy slashes, Guard to halve damage, and Item for Herb Salves.",
+      "dialogue_lines": [
+        {
+          "speaker": "hero_kael",
+          "text": "Fresh valley wind, warm limestone underfoot... Alderbrook Vale still feels like the bright edge of the world.",
+          "expression": "neutral"
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Torin bolted ahead along the eastern ridge to scout the thorn-choked trail. Better keep my saber loose and catch up before he picks a fight with every Briar Tusk in the valley.",
+          "expression": "determined"
+        }
+      ]
+    },
+    {
+      "id": "beat_01_recruit_torin",
+      "stage_index": 1,
+      "title": "Ridge Blades & Wind-Cut Rhythm",
+      "zone_id": "zone_pastoral_valley",
+      "trigger_type": "on_pack_defeated",
+      "trigger_target_id": "pack_valley_scout",
+      "alternate_trigger_type": "on_interact_landmark",
+      "alternate_trigger_target_id": "npc_recruit_torin",
+      "prerequisite_beat_ids": [
+        "beat_00_valley_arrival"
+      ],
+      "recruit_hero_id": "hero_torin",
+      "unlocks_feature_flags": [
+        "feature_elemental_combos",
+        "feature_scan_codex"
+      ],
+      "unlocks_zone_ids": [],
+      "unlocks_aspect_ids": [],
+      "unlocks_mentor_ids": [],
+      "next_objective_text": "Look for Lyra near the broken stone overlook and Alderbrook Sanctuary Hearth.",
+      "mechanic_spotlight_title": "Combos, EX Turns & Free Scan",
+      "mechanic_spotlight_body": "Torin Varro joins your Front Row! His blazing AGL lets Gale Fang (Wind) strike ahead of Kael's Azure Crescent to unleash the Zephyr Edge finisher—and earn extra EX Turns against slower foes. Use Free Scan to reveal weaknesses and Azure Rune skills learned via Guard or Weakness-Break, and cycle Field Leaders to use Torin's Pick Lock.",
+      "dialogue_lines": [
+        {
+          "speaker": "hero_torin",
+          "text": "Hah! Clean cut, Kael! Told Mina back in Amberhearth I'd keep you out of trouble—didn't expect a Briar Tusk ambush five minutes off the road.",
+          "expression": "happy"
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "My Ember Cut barely finished singing before your daggers were already in position. Good to have you at my flank, Torin.",
+          "expression": "neutral"
+        },
+        {
+          "speaker": "hero_torin",
+          "text": "Lead with my Gale Fang and follow straight into your Azure Crescent—our Zephyr Edge will carve clean through anything ahead. Come on, I spotted a Skykin researcher near the overlook hearth!",
+          "expression": "determined"
+        }
+      ]
+    },
+    {
+      "id": "beat_02_recruit_lyra_loom",
+      "stage_index": 2,
+      "title": "Awakening the Aspect Loom at Alderbrook Hearth",
+      "zone_id": "zone_pastoral_valley",
+      "trigger_type": "on_interact_landmark",
+      "trigger_target_id": "npc_recruit_lyra",
+      "prerequisite_beat_ids": [
+        "beat_01_recruit_torin"
+      ],
+      "recruit_hero_id": "hero_lyra",
+      "unlocks_feature_flags": [
+        "feature_dragon_loom",
+        "feature_kith_resonance",
+        "feature_formations",
+        "feature_campfire_loops"
+      ],
+      "unlocks_zone_ids": [],
+      "unlocks_aspect_ids": [
+        "chassis_whelp",
+        "affinity_ember",
+        "affinity_gale"
+      ],
+      "unlocks_mentor_ids": [],
+      "next_objective_text": "Head toward the western frontier road and limestone alcove to meet Brenna Korr.",
+      "mechanic_spotlight_title": "3-Slot Aspect Loom, Kith Resonance & Formations",
+      "mechanic_spotlight_body": "Lyra Solis completes your 3-hero Front Row! Splice Whelp + Ember or Gale in Kael's Aspect Loom—or use Resonance Spark—to build Dragon Strain, then let Lyra's Radiant Squall and Torin's Gale Rend siphon Strain into zero-AP Kith Arts. Link buffs into Lyra's Windchime Rally for Front-Row Buff Broadcasts, swap between 5 Formations in Tactics, and ground Lingering Strain at Alderbrook Sanctuary Hearth.",
+      "dialogue_lines": [
+        {
+          "speaker": "hero_lyra",
+          "text": "Wait—hold still a moment! Do you feel that harmonic pulse humming from your chest, Kael? Your Dragon-Heart is resonating with the valley's Aspect stone!",
+          "expression": "surprised"
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "I've been keeping the flame damped down since Amberhearth. Push it too far and the Strain starts biting back.",
+          "expression": "neutral"
+        },
+        {
+          "speaker": "hero_lyra",
+          "text": "You don't have to carry that heat alone. Through Kith Resonance, Torin and I can siphon your Strain straight into Radiant Squall and Gale Rend—and Alderbrook Hearth will ground any lingering fire whenever we rest.",
+          "expression": "happy"
+        },
+        {
+          "speaker": "hero_torin",
+          "text": "A full three-blade Front Row and a Dragon-Heart Loom on our side? Count me in—let's fly!",
+          "expression": "determined"
+        }
+      ]
+    },
+    {
+      "id": "beat_03_recruit_brenna_reserve",
+      "stage_index": 3,
+      "title": "Ironhorn Anchor & the Road to Hearthward Haven",
+      "zone_id": "zone_pastoral_valley",
+      "trigger_type": "on_interact_landmark",
+      "trigger_target_id": "npc_recruit_brenna",
+      "prerequisite_beat_ids": [
+        "beat_02_recruit_lyra_loom"
+      ],
+      "recruit_hero_id": "hero_brenna",
+      "unlocks_feature_flags": [
+        "feature_reserve_lanes",
+        "feature_haven_hub",
+        "feature_mentors_codex",
+        "feature_fast_travel"
+      ],
+      "unlocks_zone_ids": [
+        "zone_frontier_haven"
+      ],
+      "unlocks_aspect_ids": [
+        "chassis_vanguard",
+        "chassis_bond"
+      ],
+      "unlocks_mentor_ids": [
+        "mentor_halda"
+      ],
+      "next_objective_text": "Visit Hearthward Haven or head toward the Alder Brook drawbridge winch to find Juno Greaves.",
+      "mechanic_spotlight_title": "3+3 Reserve Lanes, Row Swap & Hearthward Haven",
+      "mechanic_spotlight_body": "Brenna Korr joins in Back Row Slot 3—unlocking 3+3 Reserve Lanes! Reserve heroes cannot be targeted, recover AP (CP) and HP every turn, swap with the Front Row for 0 cost, trigger passive Reserve Assists like Brenna's Iron Intercept, and spend Strain on 1 Phase-1 Reserve Vent per round (Stonewall Vent). Hearthward Haven, Fast-Travel, Mentor Halda Stone-Beam, and Vanguard/Bond Dragon Chassis are now open!",
+      "dialogue_lines": [
+        {
+          "speaker": "hero_brenna",
+          "text": "Heh—one good shoulder-heave and that limestone slide is history. You must be the Dragon-Kin crew Halda Stone-Beam told me to watch for!",
+          "expression": "happy"
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Brenna Korr? With that tower-maul, I'd say the western road to Hearthward Haven is officially back in business.",
+          "expression": "neutral"
+        },
+        {
+          "speaker": "hero_lyra",
+          "text": "Four of us means we can open a true Back-Row Reserve lane—rotating fresh allies forward at zero cost while our reserve vents excess Dragon Strain!",
+          "expression": "happy"
+        },
+        {
+          "speaker": "hero_brenna",
+          "text": "Put me on anchor watch in Reserve or right at the point—if anything tries to drop one of ours, my Iron Intercept and Stonewall Vent have you covered. Let's roll!",
+          "expression": "determined"
+        }
+      ]
+    },
+    {
+      "id": "beat_04_recruit_juno",
+      "stage_index": 4,
+      "title": "Trick-Shot Winch & the Cozy Vale",
+      "zone_id": "zone_pastoral_valley",
+      "trigger_type": "on_interact_landmark",
+      "trigger_target_id": "npc_recruit_juno",
+      "prerequisite_beat_ids": [
+        "beat_03_recruit_brenna_reserve"
+      ],
+      "recruit_hero_id": "hero_juno",
+      "unlocks_feature_flags": [
+        "feature_cozy_loops"
+      ],
+      "unlocks_zone_ids": [],
+      "unlocks_aspect_ids": [
+        "catalyst_invert",
+        "catalyst_ascend"
+      ],
+      "unlocks_mentor_ids": [
+        "mentor_osric"
+      ],
+      "next_objective_text": "Search the Whispering Waterfall Pool by the eastern ruins threshold to meet Nyssa Orin.",
+      "mechanic_spotlight_title": "Cozy Side-Loops, Catalysts & Heat-Sink Artillery",
+      "mechanic_spotlight_body": "Juno Greaves joins Back Row Slot 4 with Fire artillery (Spark Shot, Flare Buckshot -> Magma Salvo after Earth), passive Covering Salvo follow-ups, and the 35-Strain Thermal Heat-Sink Reserve Vent! Invert and Ascend Catalysts complete your 3-Slot Aspect Loom, while Rhythm Fishing at Alder Bend Pier (with Mentor Old Osric Fin), Sunleaf Glade Hunting, and Campfire Cooking are now open.",
+      "dialogue_lines": [
+        {
+          "speaker": "hero_juno",
+          "text": "Ping! Right through the counterweight cotter pin on the first try! Oh—hey! Is that genuine Dragon-Heart Strain radiating off your Loom?!",
+          "expression": "surprised"
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Careful, it runs hot. You're Juno Greaves, right? That carbine coil looks custom-machined.",
+          "expression": "happy"
+        },
+        {
+          "speaker": "hero_juno",
+          "text": "Copper-Coil Mk IV—and if you channel 35 Strain into my Thermal Heat-Sink from Reserve, I'll turn it into pure fireworks! Plus Old Osric Fin says the trout are biting at Alder Bend Pier if we want fresh campfire stew.",
+          "expression": "happy"
+        },
+        {
+          "speaker": "hero_brenna",
+          "text": "Earth slams into Juno's Magma Salvo AND spiced stew after? Best recruit of the week!",
+          "expression": "determined"
+        }
+      ]
+    },
+    {
+      "id": "beat_05_recruit_nyssa_bond",
+      "stage_index": 5,
+      "title": "Whispering Pool & the Sunken Reliquary Threshold",
+      "zone_id": "zone_pastoral_valley",
+      "trigger_type": "on_interact_landmark",
+      "trigger_target_id": "npc_recruit_nyssa",
+      "prerequisite_beat_ids": [
+        "beat_04_recruit_juno"
+      ],
+      "recruit_hero_id": "hero_nyssa",
+      "unlocks_feature_flags": [],
+      "unlocks_zone_ids": [
+        "zone_ancient_ruins"
+      ],
+      "unlocks_aspect_ids": [
+        "affinity_tide"
+      ],
+      "unlocks_mentor_ids": [
+        "mentor_vess"
+      ],
+      "next_objective_text": "Enter the Sunken Reliquary of Veyl, speak with Mentor Vessira, and challenge its three guardians.",
+      "mechanic_spotlight_title": "Full 3+3 Ensemble & The Sunken Reliquary of Veyl",
+      "mechanic_spotlight_body": "Nyssa Orin completes your 6-hero 3+3 found family! Her Water/Umbral alchemy finishes the clockwise Fire->Wind->Water->Earth->Fire wheel (Brook Lash closes Storm Surge and primes Brenna's Mudslide Crush), builds heavy Boss Disrupt with Nightshade Spore and Abyssal Bloom, and grounds Strain via Root Grounding. Tide Affinity, Mentor Vessira the Coiled, and the Sunken Reliquary of Veyl are now unlocked!",
+      "dialogue_lines": [
+        {
+          "speaker": "hero_nyssa",
+          "text": "The water-lilies turned east before you even reached the pool. Beyond that archway lies Archon Solvayne's Sunken Reliquary of Veyl—and Mentor Vessira is waiting in its forecourt.",
+          "expression": "neutral"
+        },
+        {
+          "speaker": "hero_kael",
+          "text": "Three ancient guardians inside, and a full 3+3 circle of friends at my back. Will you walk through the archway with us, Nyssa?",
+          "expression": "happy"
+        },
+        {
+          "speaker": "hero_lyra",
+          "text": "With your Water and Umbral alchemy closing our elemental wheel, nothing in the Reliquary can break our rhythm.",
+          "expression": "happy"
+        },
+        {
+          "speaker": "hero_nyssa",
+          "text": "Gladly. My roots and tides are yours, Kael—let us see what truth Veyl's seal has kept beneath the water.",
+          "expression": "determined"
+        }
+      ]
+    }
   ]
 }

@@ -175,7 +175,8 @@ public static class MicroContinentEngine
         BalanceDatabase db,
         string targetZoneId,
         bool viaFastTravelMap = true,
-        Vec3? arrivalPosition = null)
+        Vec3? arrivalPosition = null,
+        bool bypassProgressionGate = false)
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(db);
@@ -185,6 +186,31 @@ public static class MicroContinentEngine
         if (string.IsNullOrWhiteSpace(targetZoneId) || !db.Zones.ContainsKey(targetZoneId))
         {
             return new ZoneTravelResult(false, previousZone, previousZone, game.PlayerPosition, 0, $"Zone '{targetZoneId}' does not exist.");
+        }
+
+        if (!bypassProgressionGate && !StoryProgressionEngine.IsZoneAccessible(game, db, targetZoneId))
+        {
+            return new ZoneTravelResult(
+                false,
+                previousZone,
+                previousZone,
+                game.PlayerPosition,
+                0,
+                $"Zone '{targetZoneId}' is not yet unlocked in story progression.");
+        }
+
+        if (!bypassProgressionGate &&
+            viaFastTravelMap &&
+            !string.Equals(previousZone, targetZoneId, StringComparison.Ordinal) &&
+            !game.Progression.HasFeature(CanonicalFeatureFlags.FastTravel))
+        {
+            return new ZoneTravelResult(
+                false,
+                previousZone,
+                previousZone,
+                game.PlayerPosition,
+                0,
+                "Fast travel is not yet unlocked in story progression.");
         }
 
         if (!viaFastTravelMap &&
@@ -214,7 +240,10 @@ public static class MicroContinentEngine
     /// Uses the instant Camp Fast-Beacon to jump directly between <c>zone_pastoral_valley</c>
     /// (<c>camp_alder_hearth</c>) and <c>zone_frontier_haven</c>.
     /// </summary>
-    public static ZoneTravelResult UseCampFastBeacon(GameState game, BalanceDatabase db)
+    public static ZoneTravelResult UseCampFastBeacon(
+        GameState game,
+        BalanceDatabase db,
+        bool bypassProgressionGate = false)
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(db);
@@ -223,7 +252,13 @@ public static class MicroContinentEngine
             ? ValleyZoneId
             : HavenZoneId;
 
-        return TravelToZone(game, db, destination, viaFastTravelMap: true);
+        return TravelToZone(
+            game,
+            db,
+            destination,
+            viaFastTravelMap: true,
+            arrivalPosition: null,
+            bypassProgressionGate: bypassProgressionGate);
     }
 
     /// <summary>
@@ -233,6 +268,21 @@ public static class MicroContinentEngine
     {
         ArgumentNullException.ThrowIfNull(db);
         return db.Zones.Values.OrderBy(z => z.VisualRegister).ThenBy(z => z.Id, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// Returns all currently accessible zones for <paramref name="game"/> on the Illustrated Fast-Travel Map.
+    /// </summary>
+    public static IReadOnlyList<ZoneDefinition> GetFastTravelDestinations(GameState game, BalanceDatabase db)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(db);
+
+        return db.Zones.Values
+            .Where(z => StoryProgressionEngine.IsZoneAccessible(game, db, z.Id))
+            .OrderBy(z => z.VisualRegister)
+            .ThenBy(z => z.Id, StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>
@@ -603,6 +653,16 @@ public static class MicroContinentEngine
             return new MoralChoiceResult(false, false, choice.Id, optionId, string.Empty, null, [], [], [], currentSummary, $"Option '{optionId}' does not exist on moral choice '{choice.Id}'.");
         }
 
+        List<string> recruitedAffirmingHeroIds = selectedOption.AffirmingHeroIds
+            .Where(game.Party.HasHero)
+            .ToList();
+
+        List<DialogueLine> filteredReactionLines = selectedOption.ReactionLines
+            .Where(line => string.IsNullOrWhiteSpace(line.Speaker) ||
+                           !db.Heroes.ContainsKey(line.Speaker) ||
+                           game.Party.HasHero(line.Speaker))
+            .ToList();
+
         if (game.WorldSlice.MoralChoicesByNode.TryGetValue(choice.Id, out string? previousOptionId))
         {
             if (string.Equals(previousOptionId, selectedOption.Id, StringComparison.Ordinal))
@@ -614,8 +674,8 @@ public static class MicroContinentEngine
                     selectedOption.Id,
                     selectedOption.EndingFlag,
                     selectedOption.RewardItemId,
-                    selectedOption.AffirmingHeroIds,
-                    selectedOption.ReactionLines,
+                    recruitedAffirmingHeroIds,
+                    filteredReactionLines,
                     [],
                     currentSummary);
             }
@@ -645,9 +705,9 @@ public static class MicroContinentEngine
         }
 
         var bondAwards = new List<BondAwardResult>();
-        for (int i = 0; i < selectedOption.AffirmingHeroIds.Count; i++)
+        for (int i = 0; i < recruitedAffirmingHeroIds.Count; i++)
         {
-            string heroId = selectedOption.AffirmingHeroIds[i];
+            string heroId = recruitedAffirmingHeroIds[i];
             if (db.Heroes.TryGetValue(heroId, out HeroDefinition? heroDef) &&
                 (heroDef.Romanceable || heroDef.BroBond))
             {
@@ -664,8 +724,8 @@ public static class MicroContinentEngine
             selectedOption.Id,
             selectedOption.EndingFlag,
             selectedOption.RewardItemId,
-            selectedOption.AffirmingHeroIds,
-            selectedOption.ReactionLines,
+            recruitedAffirmingHeroIds,
+            filteredReactionLines,
             bondAwards,
             updatedSummary);
     }
@@ -699,13 +759,13 @@ public static class MicroContinentEngine
         }
 
         List<string> romanceRank2Ids = db.Heroes.Values
-            .Where(h => h.Romanceable && game.Bonds.GetBondRank(h.Id) >= 2)
+            .Where(h => h.Romanceable && game.Party.HasHero(h.Id) && game.Bonds.GetBondRank(h.Id) >= 2)
             .OrderBy(h => h.Id, StringComparer.Ordinal)
             .Select(h => h.Id)
             .ToList();
 
         bool isMultiRomance = romanceRank2Ids.Count >= 2;
-        bool isTorinBro = game.Bonds.GetBondRank("hero_torin") >= 2;
+        bool isTorinBro = game.Party.HasHero("hero_torin") && game.Bonds.GetBondRank("hero_torin") >= 2;
         int tier2Plots = HavenEngine.CountPlotsAtTierOrHigher(game, db, 2);
 
         List<string> sortedFlags = game.WorldSlice.EndingFlags
@@ -824,7 +884,9 @@ public static class MicroContinentEngine
         // Re-sync persistent bond rank ending flags on the clean NG+ WorldSlice state.
         foreach (HeroDefinition hero in db.Heroes.Values)
         {
-            if ((hero.Romanceable || hero.BroBond) && game.Bonds.GetBondRank(hero.Id) >= 2)
+            if (game.Party.HasHero(hero.Id) &&
+                (hero.Romanceable || hero.BroBond) &&
+                game.Bonds.GetBondRank(hero.Id) >= 2)
             {
                 game.WorldSlice.EndingFlags.Add($"ending_bond_{hero.Id}_rank2");
             }

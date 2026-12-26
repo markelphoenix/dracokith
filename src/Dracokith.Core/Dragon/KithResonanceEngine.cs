@@ -248,6 +248,22 @@ public static class KithResonanceEngine
             errors.Add("Battle has already ended.");
         }
 
+        bool reserveAllowed = game is not null
+            ? game.Progression.HasFeature(CanonicalFeatureFlags.ReserveLanes)
+            : combat.IsReserveLanesAllowed;
+        bool kithAllowed = game is not null
+            ? game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance)
+            : combat.IsKithResonanceAllowed;
+
+        if (!reserveAllowed)
+        {
+            errors.Add("Back-Row Reserve Vents are not yet unlocked (requires feature_reserve_lanes).");
+        }
+        else if (!kithAllowed)
+        {
+            errors.Add("Reserve Vents require Kith Resonance (requires feature_kith_resonance).");
+        }
+
         if (!ignoreExistingQueuedVent && combat.QueuedReserveVent is not null)
         {
             errors.Add("Only 1 Dedicated Back-Row Reserve Vent may be queued per round.");
@@ -273,6 +289,11 @@ public static class KithResonanceEngine
             if (heroCombatant.IsMerged)
             {
                 errors.Add($"Hero '{heroCombatant.DisplayName}' is merged with Kael and cannot use a Reserve Vent.");
+            }
+
+            if (heroCombatant.IsDragon)
+            {
+                errors.Add($"Hero '{heroCombatant.DisplayName}' is in Dragon Form and cannot use a Reserve Vent.");
             }
         }
 
@@ -346,6 +367,15 @@ public static class KithResonanceEngine
         if (combat.Outcome != CombatOutcome.Ongoing)
         {
             errors.Add("Battle has already ended.");
+        }
+
+        bool kithAllowed = game is not null
+            ? game.Progression.HasFeature(CanonicalFeatureFlags.KithResonance)
+            : combat.IsKithResonanceAllowed;
+
+        if (!kithAllowed)
+        {
+            errors.Add("Kith Resonance Arts are not yet unlocked (requires feature_kith_resonance).");
         }
 
         CombatantState? heroCombatant = HeroStatCalculator.FindHeroCombatant(combat, heroId);

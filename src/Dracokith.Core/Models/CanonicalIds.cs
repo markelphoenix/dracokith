@@ -296,6 +296,45 @@ public static class CanonicalFeatMetrics
 }
 
 /// <summary>
+/// All 13 canonical progression feature flags gating organic mechanic onboarding from Stage 0 to Stage 5.
+/// </summary>
+public static class CanonicalFeatureFlags
+{
+    public const string BasicCombat = "feature_basic_combat";
+    public const string HeroSkills = "feature_hero_skills";
+    public const string ScanCodex = "feature_scan_codex";
+    public const string ElementalCombos = "feature_elemental_combos";
+    public const string DragonLoom = "feature_dragon_loom";
+    public const string Formations = "feature_formations";
+    public const string KithResonance = "feature_kith_resonance";
+    public const string ReserveLanes = "feature_reserve_lanes";
+    public const string CampfireLoops = "feature_campfire_loops";
+    public const string MentorsCodex = "feature_mentors_codex";
+    public const string HavenHub = "feature_haven_hub";
+    public const string FastTravel = "feature_fast_travel";
+    public const string CozyLoops = "feature_cozy_loops";
+
+    public static IReadOnlyList<string> AllList { get; } =
+    [
+        BasicCombat,
+        HeroSkills,
+        ScanCodex,
+        ElementalCombos,
+        DragonLoom,
+        Formations,
+        KithResonance,
+        ReserveLanes,
+        CampfireLoops,
+        MentorsCodex,
+        HavenHub,
+        FastTravel,
+        CozyLoops
+    ];
+
+    public static IReadOnlySet<string> All { get; } = new HashSet<string>(AllList, StringComparer.Ordinal);
+}
+
+/// <summary>
 /// Helper utilities for Strain Bands (§5.1) and Elemental Affinity multipliers (§3.1).
 /// </summary>
 public static class CombatDomainHelpers

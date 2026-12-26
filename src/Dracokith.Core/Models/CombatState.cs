@@ -362,7 +362,7 @@ public sealed record CombatLogEntry
 }
 
 /// <summary>
-/// Complete serializable in-battle state covering all 6 heroes, enemies, Aspect Loom transform,
+/// Complete serializable in-battle state covering 1–6 active heroes, enemies, Aspect Loom transform,
 /// Strain reservation, 4-phase lifecycle, queued orders, and combat log.
 /// </summary>
 public sealed class CombatState
@@ -386,10 +386,10 @@ public sealed class CombatState
     public List<CombatantState> Heroes { get; set; } = [];
 
     [JsonPropertyName("front_indices")]
-    public int[] FrontIndices { get; set; } = [0, 1, 2];
+    public int[] FrontIndices { get; set; } = [PartyState.EmptySlot, PartyState.EmptySlot, PartyState.EmptySlot];
 
     [JsonPropertyName("back_indices")]
-    public int[] BackIndices { get; set; } = [3, 4, 5];
+    public int[] BackIndices { get; set; } = [PartyState.EmptySlot, PartyState.EmptySlot, PartyState.EmptySlot];
 
     [JsonPropertyName("enemies")]
     public List<CombatantState> Enemies { get; set; } = [];
@@ -447,6 +447,30 @@ public sealed class CombatState
 
     [JsonPropertyName("outcome")]
     public CombatOutcome Outcome { get; set; } = CombatOutcome.Ongoing;
+
+    [JsonPropertyName("allow_reserve_lanes")]
+    public bool AllowReserveLanes { get; set; } = true;
+
+    [JsonPropertyName("allow_elemental_combos")]
+    public bool AllowElementalCombos { get; set; } = true;
+
+    [JsonPropertyName("allow_kith_resonance")]
+    public bool AllowKithResonance { get; set; } = true;
+
+    [JsonIgnore]
+    internal ProgressionState? BoundProgression { get; set; }
+
+    [JsonIgnore]
+    public bool IsReserveLanesAllowed =>
+        BoundProgression?.HasFeature(CanonicalFeatureFlags.ReserveLanes) ?? AllowReserveLanes;
+
+    [JsonIgnore]
+    public bool IsElementalCombosAllowed =>
+        BoundProgression?.HasFeature(CanonicalFeatureFlags.ElementalCombos) ?? AllowElementalCombos;
+
+    [JsonIgnore]
+    public bool IsKithResonanceAllowed =>
+        BoundProgression?.HasFeature(CanonicalFeatureFlags.KithResonance) ?? AllowKithResonance;
 
     [JsonIgnore]
     public StrainBand CurrentStrainBand => CombatDomainHelpers.GetStrainBand(ActiveStrain);
